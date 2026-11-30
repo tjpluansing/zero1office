@@ -77,6 +77,9 @@
     }); }); });
   })();
 
+  // Shared with the insurer knowledge base (kb.js) so Ask Kara quotes the same MyMaxicare rates as the generator.
+  window.Z1PG_DATA = { plans: PLANS, brackets: BRACKETS, rates: RATES, riders: RIDERS, quarterly: quarterly, maxAge: 60 };
+
   /* ---------- ages ---------- */
   // The Individual and Family forms ask for age in years (Paolo, 2026-11-24): 0 means under one year old.
   function ageYears(v, who) {

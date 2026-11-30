@@ -117,3 +117,14 @@ addon.js applies them once each: statements fill blank SOA fields (amount, dates
 matching unpaid SOA(s) paid with the AR number, and a CWT line records the 2307; notices flag the account's unpaid SOAs.
 Receipts that match nothing are matched by hand ("Match receipts"). On claude.ai nothing syncs, so the old "Find SOAs in Gmail" stays.
 Tests: `hosted/tests/mail_parse_test.cjs`, `hosted/tests/billing_mail_e2e.cjs`.
+
+## Insurer knowledge base (kb.js, 2026-11-30)
+
+Paolo: "lets create a knowledge base for each company". `kb.js` (appended last, after proplog.js) adds Settings > Knowledge base and gives Ask Kara real answers about each insurer (Maxicare, Medicard, Intellicare, IMS, KHL, FWD and any company added under Companies).
+
+- Nine topics per insurer: Plans & benefits, Rates, Requirements & enrollment, Accredited providers, Proposal templates, Exclusions & pre-existing conditions, Claims/LOA & reimbursement, Contacts & turnaround, Commission & payment. The page shows which are covered and what to gather for the rest.
+- Built in: `data/kb/maxicare.json` and `data/kb/ask-karla.json`, made by `data-src/build_kb.py /mnt/project-files prototype-addon/data/kb` from Karla's MyMaxicare brochure, primer with rates, application form, PCCs guide, Corporate Standard Plan and PCAF, plus the transcribed supporting-documents and dependent-hierarchy screens (`data-src/kb/*.md`). Publish them with the page at `kb/maxicare.json` and `kb/ask-karla.json`. Proposal .docx files are left out on purpose: they carry client names.
+- Rates come from the Proposal generator's tables (`window.Z1PG_DATA`, added to propgen.js); providers from `providers.json` / `doctors.json`. One source each.
+- Uploads: PDF (with text), Word, PowerPoint, Excel, CSV or text per insurer and topic. The file goes to Settings > Files > Knowledge base; its text is read in the browser (pdf.js 3.11.174, SheetJS 0.18.5, JSZip 3.10.1 from cdnjs), cut into passages and saved as an asset; the db collection `kb` indexes it ({ins, cat, kind: file|note, name, file, asset, text, textUrl, chunks, chars, at, by, byEmail}). Typed notes go in the same collection. Super Admins or the person who added it can remove an item.
+- Answers (`Z1KB.answer(question, ai, history)`): rates and plan fit by age and budget from the rate tables; accredited hospitals, clinics, dental clinics, PCCs and doctors by city or specialty from the lists; everything else from the best matching passages (BM25). With any AI from Settings > AI brain, the AI answers from those passages only and cites them; without one, Kara shows the passages. kara.js routes insurer questions here (`Z1KB.wants`) before its general AI fallback.
+- Product, provider and process information only: no client applications, IDs, member lists or medical records.
