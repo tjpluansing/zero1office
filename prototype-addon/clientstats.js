@@ -179,17 +179,12 @@
     return h + "</div>";
   }
   /** Rows and columns follow the data shown (Paolo, 2026-11-30: "Auto adjust the columns and rows depending on the
-      data shown"): breakdown rows with no accounts, renewal steps with nothing renewing, tiles with no data yet (lives,
+      data shown"): renewal steps with nothing renewing, tiles with no data yet (lives,
       benefit use) and table columns that are empty for every account are left out. */
   function fit(h) {
     if (typeof document === "undefined" || !document.createElement) return h;
     var t = document.createElement("template"); t.innerHTML = h; var r = t.content;
-    [].forEach.call(r.querySelectorAll(".mixgrid > *"), function (card) {
-      var rows = card.querySelectorAll(".mixrow"), kept = 0;
-      [].forEach.call(rows, function (x) { var c = x.querySelector(".mc"); if (c && c.textContent.trim() === "0" && !x.classList.contains("on")) x.remove(); else kept++; });
-      if (rows.length && !kept) card.remove();
-    });
-    var mg = r.querySelector(".mixgrid"); if (mg && !mg.children.length) mg.remove();
+    // every account type, product and company stays listed, even with no sales yet (Paolo, 2026-11-30)
     var rb = r.querySelectorAll(".exrb"), any = [].some.call(rb, function (x) { return !/^0 accounts/.test((x.querySelector(".n") || {}).textContent || ""); });
     if (any) [].forEach.call(rb, function (x) { if (/^0 accounts/.test((x.querySelector(".n") || {}).textContent || "")) x.remove(); });
     [].forEach.call(r.querySelectorAll(".tile"), function (x) {
