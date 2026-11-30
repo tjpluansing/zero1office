@@ -135,3 +135,14 @@ Paolo: "lets create a knowledge base for each company". `kb.js` (appended last, 
 - Product, provider and process information only: no client applications, IDs, member lists or medical records.
 
 - **clientstats.js (2026-11-30, Paolo: "Make sure Client Stats is always updated. Add a Refresh Button."):** appended last. Fills the global `CLIENTS` from db `mailbill` (statements + breakdowns from Karla's Maxicare Gmail) and the Billing & SOA tracker, rebuilt on every Client stats render and on each new email; a bar with Refresh, sync time and notes; "Fix account types" saved to `meta/clienttypes`. Does nothing in the hosted demo. Test: `hosted/tests/clientstats_e2e.cjs`.
+
+## Dashboards: money flow, fit to data, motion (2026-11-30)
+
+- Billing & SOA opens with the Maxicare money flow from Karla's Gmail: billed, collected, commission received and
+  still unpaid, for the last 30 days, this month or this year. Below that is a "Needs action" list, which shows only
+  the items that have something in them, and a month-by-month chart with one column per month that has emails.
+- Rows and columns follow the data. Empty SOA stages and empty aging rows are hidden. The Provider and Flags columns
+  only appear when they say something. In Client stats, zero rows, empty renewal steps, Lives and Benefit tiles with
+  no data, and empty Lives, Plan and Benefit columns are left out (`fit()` in clientstats.js).
+- `motion.js` (appended last): when a page opens, cards ease in, big numbers count up and bars grow. A number
+  animates again only when it changes. Nothing moves when the system asks for reduced motion.

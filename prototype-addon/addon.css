@@ -72,3 +72,24 @@ body.z1-locked .wrap{visibility:hidden}
 .exstep{display:grid;grid-template-columns:20px minmax(140px,220px) 1fr auto;gap:8px;align-items:center}
 .exbtns{display:flex;gap:4px}
 @media (max-width:640px){.exstep{grid-template-columns:20px 1fr}.exstep input,.exstep .exbtns{grid-column:2}.exrb{grid-template-columns:1fr}.exrb .n{text-align:left}}
+/* Maxicare money flow (Billing & SOA) */
+.z1-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px;counter-reset:z1f}
+.z1-fstep{position:relative;padding-left:40px}
+.z1-fno{position:absolute;left:10px;top:11px;width:22px;height:22px;border-radius:50%;background:var(--gold-soft);color:var(--ink);font:800 12px var(--display);display:grid;place-items:center}
+.z1-todo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.z1-act{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:4px 10px;font:600 12px inherit;font-family:inherit;cursor:pointer}
+.z1-act-bad{border-color:var(--bad);color:var(--bad);background:var(--bad-soft)}
+.z1-act-warn{border-color:var(--warn);color:var(--warn);background:var(--warn-soft)}
+.z1-act-need{border-color:var(--gold);background:var(--gold-soft)}
+.z1-months{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.z1-mhead{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline;margin-bottom:8px}
+.z1-leg{font-size:11px;color:var(--muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.z1-leg i{display:inline-block;width:10px;height:10px;border-radius:3px}
+.z1-l1,.z1-b1{background:var(--info,#1E5190)}.z1-l2,.z1-b2{background:var(--gold,#c9a227)}.z1-l3,.z1-b3{background:var(--ok,#16a34a)}
+.z1-mgrid{display:grid;gap:6px;align-items:end}
+.z1-mcol{display:grid;gap:3px;justify-items:center;min-width:0}
+.z1-mbars{height:110px;width:100%;max-width:64px;display:flex;align-items:flex-end;justify-content:center;gap:3px;border-bottom:1px solid var(--line)}
+.z1-mbars i{flex:1;max-width:16px;min-height:2px;border-radius:4px 4px 0 0;transform-origin:bottom}
+.z1-mval{font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+.z1-mname{font-size:10.5px;color:var(--muted);white-space:nowrap}
+@media (max-width:640px){.z1-mbars{height:80px}.z1-mval{display:none}}

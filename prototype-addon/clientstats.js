@@ -178,15 +178,46 @@
     }
     return h + "</div>";
   }
+  /** Rows and columns follow the data shown (Paolo, 2026-11-30: "Auto adjust the columns and rows depending on the
+      data shown"): breakdown rows with no accounts, renewal steps with nothing renewing, tiles with no data yet (lives,
+      benefit use) and table columns that are empty for every account are left out. */
+  function fit(h) {
+    if (typeof document === "undefined" || !document.createElement) return h;
+    var t = document.createElement("template"); t.innerHTML = h; var r = t.content;
+    [].forEach.call(r.querySelectorAll(".mixgrid > *"), function (card) {
+      var rows = card.querySelectorAll(".mixrow"), kept = 0;
+      [].forEach.call(rows, function (x) { var c = x.querySelector(".mc"); if (c && c.textContent.trim() === "0" && !x.classList.contains("on")) x.remove(); else kept++; });
+      if (rows.length && !kept) card.remove();
+    });
+    var mg = r.querySelector(".mixgrid"); if (mg && !mg.children.length) mg.remove();
+    var rb = r.querySelectorAll(".exrb"), any = [].some.call(rb, function (x) { return !/^0 accounts/.test((x.querySelector(".n") || {}).textContent || ""); });
+    if (any) [].forEach.call(rb, function (x) { if (/^0 accounts/.test((x.querySelector(".n") || {}).textContent || "")) x.remove(); });
+    [].forEach.call(r.querySelectorAll(".tile"), function (x) {
+      var k = ((x.querySelector(".k") || {}).textContent || "").toLowerCase(), v = ((x.querySelector(".v") || {}).textContent || "").trim();
+      if ((k === "lives covered" && v === "0") || (k === "hmo benefit used" && /^0%$/.test(v) && /^0 with/.test((x.querySelector(".h") || {}).textContent || ""))) x.remove();
+    });
+    [].forEach.call(r.querySelectorAll("table.t"), function (tb) {
+      var head = tb.querySelector("tr"); if (!head) return;
+      var ths = [].slice.call(head.children), body = [].slice.call(tb.querySelectorAll("tr")).slice(1);
+      if (!body.length) return;
+      for (var i = ths.length - 1; i >= 0; i--) {
+        var name = ths[i].textContent.trim().toLowerCase(); if (["lives", "plan", "benefit used"].indexOf(name) < 0) continue;
+        var empty = body.every(function (tr) { var c = tr.children[i]; var x = c ? c.textContent.trim() : ""; return !x || x === "0" || x === "—" || x === "n/a"; });
+        if (empty) { ths[i].remove(); body.forEach(function (tr) { if (tr.children[i]) tr.children[i].remove(); }); }
+      }
+      if (tb.style && tb.style.minWidth && tb.querySelector("tr").children.length < ths.length) tb.style.minWidth = "0";
+    });
+    return t.innerHTML;
+  }
   var OLD_NOTE = /<div class="muted small">Premiums, members and benefit use live with the insurers[^<]*<\/div>/;
   function wrap() {
     var base = VIEWS.clients; if (!base || base.__cs) return;
     var f = function () {
       build();
       var h = base.apply(this, arguments).replace(OLD_NOTE, "");
-      if (h.indexOf("data-cs-bar") > -1) return h;
+      if (h.indexOf("data-cs-bar") > -1) return fit(h);
       var k = h.indexOf("</button></div>");
-      return k > -1 ? h.slice(0, k + 15) + bar() + h.slice(k + 15) : bar() + h;
+      return fit(k > -1 ? h.slice(0, k + 15) + bar() + h.slice(k + 15) : bar() + h);
     };
     f.__cs = 1; f.__ln = base.__ln; VIEWS.clients = f;
   }
