@@ -136,6 +136,14 @@ Deno.serve(async (req) => {
     }
     rows.push({ path: "mailbill/" + id, data: { ...doc, id, url, seen, provider: "Maxicare", v: 1 } });
   }
+  // the same statement or receipt can come twice in one batch (forwarded or re-sent emails): keep one row per path,
+  // preferring the copy with a total or amount, since Postgres refuses to upsert one row twice in one command
+  const byPath = new Map<string, { path: string; data: Record<string, unknown> }>();
+  for (const r of rows) {
+    const had = byPath.get(r.path);
+    if (!had || (had.data.total == null && had.data.amount == null && (r.data.total != null || r.data.amount != null))) byPath.set(r.path, r);
+  }
+  rows.length = 0; byPath.forEach((r) => rows.push(r));
   if (rows.length) {
     const { error } = await db.from("app_docs").upsert(rows);
     if (error) return json({ error: error.message }, 500);

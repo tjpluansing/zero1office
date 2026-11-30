@@ -72,9 +72,10 @@ follow-ups) from Jan 1, 2026, then every 30 minutes. One-time setup:
 
 1. Supabase > Edge Functions > Deploy a new function, name `z1-mail`, paste `functions/z1-mail/index.ts`. In its settings turn
    off "Verify JWT".
+   Then in SQL Editor run `grant select, insert, update, delete on public.app_docs to service_role;` (in `supabase.sql` too).
 2. Supabase > Edge Functions > Secrets: add `MAIL_SYNC_KEY` with a long random text (40+ characters).
 3. Signed in as karlaluansing.maxicare@gmail.com, open script.google.com > New project, paste `gmail-sync/Code.gs`, put the same
-   text in `KEY`, pick `setup` and press Run, then allow access. Run `status` any time to see how far it got.
+   text in `KEY` (if the function got another name, such as quick-worker, change the end of `URL_` to match), pick `setup` and press Run, then allow access. Run `status` any time to see how far it got.
 
 The script only reads Gmail. The function keeps billing fields only (no PDFs, email bodies, TINs or addresses).
 

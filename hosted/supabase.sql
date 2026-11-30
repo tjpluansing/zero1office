@@ -95,6 +95,8 @@ create policy app_docs_read on public.app_docs for select to authenticated using
 create policy app_docs_write on public.app_docs for all to authenticated using (public.z1_member()) with check (public.z1_member());
 revoke all on public.app_docs from anon;
 grant select, insert, update, delete on public.app_docs to authenticated;
+-- the z1-mail function saves billing emails with the service key (Nov 30: without this it got "permission denied for table app_docs")
+grant select, insert, update, delete on public.app_docs to service_role;
 grant execute on function public.z1_member(), public.z1_admin() to authenticated;
 
 -- DEMO | LIVE: people who aren't signed in may read the demo settings (meta/demo) and nothing else.
