@@ -65,6 +65,19 @@ office's data in Supabase, and it never shows what that browser saved while some
 - One-time setup: run `supabase-demo.sql` in Supabase > SQL Editor. It lets visitors who aren't signed in read
   those two demo settings and nothing else. Until it runs, the demo shows every page.
 
+## Billing emails from Karla's Maxicare Gmail
+
+Billing & SOA fills itself from karlaluansing.maxicare@gmail.com (statements, receipts, suspension notices, "Pending SOA"
+follow-ups) from Jan 1, 2026, then every 30 minutes. One-time setup:
+
+1. Supabase > Edge Functions > Deploy a new function, name `z1-mail`, paste `functions/z1-mail/index.ts`. In its settings turn
+   off "Verify JWT".
+2. Supabase > Edge Functions > Secrets: add `MAIL_SYNC_KEY` with a long random text (40+ characters).
+3. Signed in as karlaluansing.maxicare@gmail.com, open script.google.com > New project, paste `gmail-sync/Code.gs`, put the same
+   text in `KEY`, pick `setup` and press Run, then allow access. Run `status` any time to see how far it got.
+
+The script only reads Gmail. The function keeps billing fields only (no PDFs, email bodies, TINs or addresses).
+
 ## What to know
 
 - Everyone signed in shares the same data. If two people edit the same record at the same time, the later save wins.
@@ -80,4 +93,6 @@ office's data in Supabase, and it never shows what that browser saved while some
 - `tests/docs_test.sql`: database rules, run on Postgres after `supabase.sql`.
 - `tests/e2e.cjs` with `tests/fake-supabase.js`: sign-in, users, staff pages, company profile, live sync, sign out.
 - `tests/demo_settings_e2e.cjs` (same setup, also run with `NOFN=1`): demo page ticks save, survive a reload and shape the demo.
+- `tests/mail_parse_test.cjs`: statement, receipt and notice parsing in `z1-mail` (pass PDFs as arguments to try real ones).
+- `tests/billing_mail_e2e.cjs` (same setup): billing emails update the SOAs, receipts match, notices flag, edits stay.
 - `tests/demo_e2e.cjs` (same setup): demo with sample data and no database calls, real data untouched, LIVE to sign in, Settings > Demo mode.
