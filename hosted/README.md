@@ -110,3 +110,19 @@ To turn on lives and plans and the 10-minute check (once): paste the new `functi
 `quick-worker` function and Deploy (Verify JWT stays off), then in the Maxicare Gmail's Apps Script paste the new
 `gmail-sync/Code.gs`, put the key in `KEY` (setup remembers it from then on), pick `setup` and Run. Older breakdowns
 are read once in the background, about 60 emails every 10 minutes.
+
+## Commission payouts from the same Gmail
+
+Maxicare's "MAXICARE PAYMENT NOTIFICATION <voucher>" emails become payouts in Billing & SOA > Payouts (id
+`mxdv_<voucher>`): date credited, gross commission, withholding tax and net, read from the email and its Supplier's
+Analysis Sheet PDF. Each line of the sheet names the Maxicare receipt (AR) number of the client's payment, so the
+commission is tied to the SOA that got that receipt (or, failing that, the only paid SOA of that account still waiting
+for commission). Lines that fit no SOA are shown on the payout as "Not linked" for linking by hand, and the payout
+shows "Due" until Karla records her own official receipt to Maxicare. The payee name and bank digits are not kept.
+
+To turn it on, paste the new `functions/z1-mail/index.ts` over `quick-worker` and Deploy, then paste the new
+`gmail-sync/Code.gs` in the Maxicare Gmail's Apps Script, pick `setup` and Run (the key is already remembered).
+Payouts since Jan 1, 2026 are read once in the background (property `afterDv`).
+
+The old "INVOICE 3000…" emails from Maxicare's cashier stopped in mid-2025; payments since then come as
+"Maxicare Receipt (AR…)" emails, which already mark SOAs paid.
