@@ -1,0 +1,148 @@
+// Zero1Office: billing emails from Karla's Maxicare Gmail -> Billing & SOA on app.ask-karla.com (Paolo, 2026-11-27:
+// "Adjust the dashboard based on the available data in the emails of SOA and Billing to be more accurate").
+// The Google Apps Script in hosted/gmail-sync/Code.gs runs inside karlaluansing.maxicare@gmail.com, finds the
+// billing emails and posts them here with the MAIL_SYNC_KEY secret. This function reads each attached PDF, keeps
+// only the billing fields below, and saves one document per statement, receipt or notice in app_docs
+// "mailbill/<id>". The app merges them into the SOA tracker (prototype-addon/addon.js, "Billing emails").
+// Kept: statement or receipt number, account number and name, dates, amounts, withholding tax, coverage and billing
+// period, the Gmail link. Not kept: the PDF, the email body, people's addresses, TINs or street addresses.
+// Deploy: Supabase > Edge Functions > Deploy a new function > name "z1-mail" > paste this file.
+// Secrets: add MAIL_SYNC_KEY (any long random text; the same text goes in Code.gs). Turn off "Verify JWT".
+import { createClient } from "npm:@supabase/supabase-js@2.49.4";
+import { extractText, getDocumentProxy } from "npm:unpdf@0.12.1";
+
+/* z1-mail parse: start (pure functions, also run by hosted/tests/mail_parse_test.cjs) */
+const MONTHS: Record<string, number> = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
+const DATE = "([A-Z][a-z]+\\.?\\s+\\d{1,2},?\\s+\\d{4})";
+function iso(txt: string | undefined | null): string | null {
+  const m = /([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})/.exec(txt || "");
+  if (!m) return null;
+  const k = m[1].toLowerCase(), mo = MONTHS[k] || Object.keys(MONTHS).filter((x) => x.slice(0, 3) === k.slice(0, 3)).map((x) => MONTHS[x])[0];
+  if (!mo) return null;
+  return m[3] + "-" + String(mo).padStart(2, "0") + "-" + String(m[2]).padStart(2, "0");
+}
+function money(txt: string | undefined | null): number | null {
+  if (txt == null) return null;
+  const n = parseFloat(String(txt).replace(/,/g, ""));
+  return isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+function flat(t: string): string { return String(t || "").replace(/\s+/g, " ").trim(); }
+function pick(t: string, re: RegExp): string | null { const m = re.exec(t); return m ? m[1] : null; }
+const AMT = "([\\d,]+\\.\\d{2})";
+
+/** Account number and name from a billing subject, e.g. "... for Account 9700810995 - SIMPLY SOURCE PH OPC". */
+function subjectAccount(subject: string): { no: string | null; name: string } {
+  const s = flat(subject).replace(/\[\s*ref:.*$/i, "").trim();
+  const m = /\b(\d{8,12})(?:\s*-\s*\d{8,12})*\s+[-–]\s+(.+)$/.exec(s);
+  return m ? { no: m[1], name: m[2].trim().slice(0, 120) } : { no: null, name: "" };
+}
+function parseStatement(text: string, subject: string) {
+  const t = flat(text), sub = flat(subject);
+  const no = (pick(t, /Statement Number:?\s*(BS\d{6,})/i) || pick(sub, /(BS\d{6,})/i) || "").toUpperCase();
+  if (!no) return null;
+  const acct = subjectAccount(sub);
+  const cwt = money(pick(t, new RegExp(AMT + "\\s*Less:\\s*Withholding Tax", "i")) || pick(t, new RegExp("Withholding Tax[^)]*\\)\\s*" + AMT, "i")));
+  const range = (label: string) => {
+    const m = new RegExp(label + "\\s+" + DATE + "\\s*-\\s*" + DATE, "i").exec(t);
+    return m ? { from: iso(m[1]), to: iso(m[2]) } : null;
+  };
+  return {
+    kind: "statement", no,
+    account_no: acct.no || pick(t, /\b(\d{10})\s*-\s*[A-Z]/),
+    account: acct.name,
+    statement_on: iso(pick(t, new RegExp("Statement Date:?\\s*" + DATE, "i"))),
+    due_on: iso(pick(t, new RegExp("Due Date:?\\s*" + DATE, "i")) || pick(sub, new RegExp("Due:?\\s*" + DATE, "i"))),
+    total: money(pick(t, new RegExp("Total Amount Due\\s+PHP\\s*" + AMT, "i"))),
+    cwt: cwt,
+    net_of_cwt: money(pick(t, new RegExp("TOTAL AMOUNT DUE For Withholding Tax Agent\\s+PHP\\s*" + AMT, "i"))),
+    coverage: range("Coverage Period"),
+    billing: range("Billing Period"),
+  };
+}
+function parseReceipt(body: string, subject: string, pdfText: string) {
+  const b = flat(body), t = flat(pdfText);
+  const no = (pick(flat(subject), /(AR\d{6,})/i) || pick(t, /(AR\d{6,})/i) || "").toUpperCase();
+  if (!no) return null;
+  // the PDF lists the form of payment; the AR number can sit between the label and its amount
+  const form = (label: string) => money(pick(t, new RegExp("\\b" + label + "\\s+(?:AR\\d+\\s+)?" + AMT)));
+  return {
+    kind: "receipt", no,
+    account: (pick(b, /To:\s*(.+?),\s*Attached/i) || pick(t, /Received From:\s*(.+?)\s+TIN:/i) || "").trim().slice(0, 120),
+    paid_on: iso(pick(b, new RegExp("submitted on\\s+" + DATE, "i")) || pick(t, new RegExp("\\b" + DATE + "\\s+Received the sum", "i"))),
+    amount: money(pick(b, new RegExp("amounting PHP\\s*" + AMT, "i")) || pick(t, new RegExp("\\(PHP\\s*" + AMT))),
+    cash: form("Cash"), check: form("Check"), cwt: form("CWT"),
+  };
+}
+/** Suspension notices and "Urgent Follow Up on Pending SOA" emails. */
+function parseNotice(subject: string) {
+  const s = flat(subject).replace(/^(?:re|fwd?):\s*/i, "");
+  if (/SUSPENSION NOTICE/i.test(s)) {
+    const no = pick(s, /(BS\d{6,})/i), acct = subjectAccount(s);
+    return { kind: "suspension", no: no ? no.toUpperCase() : null, account_no: acct.no, account: acct.name };
+  }
+  const f = /^(.+?):\s*Urgent Follow Up on Pending SOA/i.exec(s);
+  if (f) return { kind: "followup", no: null, account_no: null, account: f[1].trim().slice(0, 120) };
+  return null;
+}
+function classify(subject: string): "statement" | "receipt" | "notice" | null {
+  const s = flat(subject);
+  if (/Maxicare Receipt\s*\(AR\d+/i.test(s)) return "receipt";
+  if (/SUSPENSION NOTICE|Pending SOA/i.test(s)) return "notice";
+  if (/billing statement/i.test(s) && /BS\d{6,}/i.test(s)) return "statement";
+  return null;
+}
+/* z1-mail parse: end */
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+function key(legacy: string, list: string): string {
+  const v = Deno.env.get(legacy);
+  if (v) return v;
+  try { const o = JSON.parse(Deno.env.get(list) ?? "{}"); return o.default ?? Object.values(o)[0] ?? ""; } catch { return ""; }
+}
+async function pdfText(b64: string): Promise<string> {
+  if (!b64) return "";
+  try {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const { text } = await extractText(await getDocumentProxy(bin), { mergePages: true });
+    return String(text || "");
+  } catch { return ""; }
+}
+type Item = { id?: string; subject?: string; date?: string; body?: string; pdf?: string; url?: string };
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return json({ error: "Use POST" }, 405);
+  const secret = Deno.env.get("MAIL_SYNC_KEY") ?? "";
+  if (secret.length < 20 || req.headers.get("x-z1-key") !== secret) return json({ error: "Not allowed" }, 403);
+  let body: { items?: Item[]; done?: boolean; from?: string };
+  try { body = await req.json(); } catch { return json({ error: "Bad request" }, 400); }
+  const items = Array.isArray(body.items) ? body.items.slice(0, 20) : [];
+  const db = createClient(Deno.env.get("SUPABASE_URL")!, key("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEYS"), { auth: { persistSession: false } });
+  const rows: { path: string; data: Record<string, unknown> }[] = [], skipped: string[] = [];
+  for (const it of items) {
+    const subject = String(it.subject ?? "").slice(0, 400), kind = classify(subject);
+    const url = /^https:\/\/mail\.google\.com\//.test(String(it.url ?? "")) ? String(it.url).slice(0, 400) : null;
+    const seen = String(it.date ?? "").slice(0, 40) || null;
+    let doc: Record<string, unknown> | null = null;
+    if (kind === "statement") doc = parseStatement(await pdfText(String(it.pdf ?? "")), subject);
+    else if (kind === "receipt") doc = parseReceipt(String(it.body ?? "").slice(0, 4000), subject, await pdfText(String(it.pdf ?? "")));
+    else if (kind === "notice") doc = parseNotice(subject);
+    if (!doc) { skipped.push(subject.slice(0, 80)); continue; }
+    const id = kind === "notice" ? "n_" + String(it.id ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 40) : (doc.kind === "statement" ? "bs_" : "ar_") + doc.no;
+    if (id === "n_") { skipped.push(subject.slice(0, 80)); continue; }
+    // a statement read from a PDF wins over a forwarded copy without one
+    if (kind === "statement" && doc.total == null) {
+      const { data: had } = await db.from("app_docs").select("data").eq("path", "mailbill/" + id).maybeSingle();
+      if (had && had.data && (had.data as Record<string, unknown>).total != null) continue;
+    }
+    rows.push({ path: "mailbill/" + id, data: { ...doc, id, url, seen, provider: "Maxicare", v: 1 } });
+  }
+  if (rows.length) {
+    const { error } = await db.from("app_docs").upsert(rows);
+    if (error) return json({ error: error.message }, 500);
+  }
+  const stamp: Record<string, unknown> = { at: new Date().toISOString(), saved: rows.length };
+  if (body.from) stamp.from = String(body.from).slice(0, 40);
+  if (body.done === true) stamp.caughtUp = true;
+  await db.from("app_docs").upsert({ path: "meta/mailsync", data: stamp });
+  return json({ saved: rows.length, skipped });
+});

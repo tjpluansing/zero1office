@@ -106,3 +106,14 @@ app.ask-karla.com), so the whole team sees them. Stage follows the approval: Wai
 changes asked), Sent; a declined one is dropped; regenerating the same proposal replaces it. Kept: client or company
 name, type, company, plan, lives, lowest yearly premium, owner, date. No emails, ages or phone numbers.
 Test: `hosted/tests/proposals_log_e2e.cjs`. Keep `proplog.js` appended last (after `kara.js`). No capability changes.
+
+## Billing emails (`addon.js`, Billing & SOA, app.ask-karla.com)
+
+Paolo, 2026-11-27: "Adjust the dashboard based on the available data in the emails of SOA and Billing to be more accurate", from Jan 1, 2026.
+`hosted/gmail-sync/Code.gs` (Google Apps Script inside karlaluansing.maxicare@gmail.com, every 30 minutes, read-only) sends Maxicare
+billing statements, receipts, suspension notices and "Pending SOA" follow-ups to the `z1-mail` edge function
+(`hosted/functions/z1-mail/index.ts`), which reads the PDFs and saves only billing fields as db docs `mailbill/<id>`.
+addon.js applies them once each: statements fill blank SOA fields (amount, dates, coverage, CWT, net of tax); receipts mark the
+matching unpaid SOA(s) paid with the AR number, and a CWT line records the 2307; notices flag the account's unpaid SOAs.
+Receipts that match nothing are matched by hand ("Match receipts"). On claude.ai nothing syncs, so the old "Find SOAs in Gmail" stays.
+Tests: `hosted/tests/mail_parse_test.cjs`, `hosted/tests/billing_mail_e2e.cjs`.

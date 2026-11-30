@@ -57,6 +57,7 @@
     me = u || null;
     if (me) store(AUTH_KEY, { email: me.email }); else { try { localStorage.removeItem(AUTH_KEY); } catch (err) { /* private mode */ } }
     lock(); render(); if (me) pushLive();
+    if (me && typeof mbSoon === "function" && MB) mbSoon();
   }
   function lock() {
     gate.hidden = !!me;
@@ -110,7 +111,8 @@
     var inStage = daysBetween(s.stage_changed_at), lim = STUCK_AFTER[s.stage];
     var stuck = lim !== undefined && inStage > lim ? inStage : 0;
     var m2307 = !!s.cwt_applicable && !!s.paid_on && !s.form_2307_on && s.stage !== "closed";
-    return { overdue: overdue, stuck: stuck, m2307: m2307, need: overdue > 0 || stuck > 0 || m2307 };
+    var open = !s.paid_on && s.stage !== "closed", suspended = open && !!s.suspended_on, followup = open && !!s.followup_on; // from Maxicare's emails
+    return { overdue: overdue, stuck: stuck, m2307: m2307, suspended: suspended, followup: followup, need: overdue > 0 || stuck > 0 || m2307 || suspended || followup };
   }
   function aging(s) {
     if (s.stage !== "awaiting_payment") return null;
@@ -273,6 +275,186 @@
   }
   document.addEventListener("change", function (ev) { var no = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-gmno"); if (!no) return; GM.pick[no] = ev.target.checked; GM.user[no] = 1; drawModal(); }, true);
 
+  /* ---------- Billing emails synced from Karla's Maxicare Gmail (Paolo, 2026-11-27: "Adjust the dashboard based on the
+     available data in the emails of SOA and Billing to be more accurate", from Jan 1, 2026 to today) ----------
+     On app.ask-karla.com, hosted/gmail-sync/Code.gs runs inside karlaluansing.maxicare@gmail.com and sends every billing
+     statement, Maxicare receipt, suspension notice and "Pending SOA" follow-up to the z1-mail function, which keeps only the
+     billing fields as db docs "mailbill/<id>". Here they update the tracker:
+       statement  -> the Maxicare SOA with that BS number (added when new). Only blank fields are filled, so edits stay.
+       receipt    -> the unpaid SOA(s) of that account with the same amount (or several adding up to it) are marked paid,
+                     with the AR number as the provider receipt. A CWT line on the receipt means Maxicare has the 2307.
+       suspension / follow-up -> flagged on that account's unpaid SOAs.
+     Receipts that match nothing are listed for someone to match by hand. Each email is applied once (B.mailDone). */
+  var MB = { docs: [], meta: null, on: false, t: null, unmatched: [] };
+  function mbNorm(n) {
+    return String(n || "").toUpperCase().replace(/&/g, " AND ").replace(/[^A-Z0-9 ]/g, " ")
+      .replace(/\b(INC|INCORPORATED|CORP|CORPORATION|CO|COMPANY|OPC|LTD|LIMITED|PHILS|PHIL|PHILIPPINES|PH|THE)\b/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function mbSame(a, b) { return !!a && !!b && (a === b || (a.length >= 6 && b.length >= 6 && (a.indexOf(b) > -1 || b.indexOf(a) > -1))); }
+  function mbMx(s) { return String(s.provider).toLowerCase() === "maxicare"; }
+  function mbOf(name) { var k = mbNorm(name); return B.soas.filter(function (x) { return mbMx(x) && mbSame(mbNorm(x.account_name), k); }); }
+  function mbDay(t) { return t ? (/^\d{4}-\d{2}-\d{2}$/.test(t) ? t : localIso(t)) : null; }
+  function mbOld(a, b) { return String(a.due_on || a.released_on || "").localeCompare(String(b.due_on || b.released_on || "")); }
+  /** The oldest SOAs (one, or up to six together) whose amounts add up to the target, within ₱1. */
+  function mbSubset(list, target, f) {
+    if (!(target > 0)) return null;
+    var c = list.filter(function (x) { return f(x) > 0; }).sort(mbOld).slice(0, 14), found = null;
+    for (var i = 0; i < c.length; i++) if (Math.abs(f(c[i]) - target) <= 1) return [c[i]];
+    (function walk(start, pick, sum) {
+      if (found || pick.length >= 6) return;
+      for (var j = start; j < c.length && !found; j++) {
+        var t = sum + f(c[j]); if (t > target + 1) continue;
+        var p = pick.concat([c[j]]);
+        if (p.length > 1 && Math.abs(t - target) <= 1) { found = p; return; }
+        walk(j + 1, p, t);
+      }
+    })(0, [], 0);
+    return found;
+  }
+  function mbStatement(d) {
+    var s = B.soas.filter(function (x) { return mbMx(x) && String(x.soa_no).toUpperCase() === d.no; })[0];
+    var r = s ? Object.assign({}, s) : Object.assign(blank(), { id: "mx_" + d.no, soa_no: d.no, provider: "Maxicare", account_name: d.account || ("Account " + (d.account_no || "in email")), amount: 0, notes: "From Karla's Maxicare Gmail." });
+    function fill(k, v) { if (v != null && v !== "" && (r[k] == null || r[k] === "" || (k === "amount" && !r[k]))) r[k] = v; }
+    if ((!r.account_name || /^Account (in email|\d+)$/.test(r.account_name)) && d.account) r.account_name = d.account;
+    fill("amount", d.total); fill("released_on", d.statement_on); fill("account_no", d.account_no); fill("net_of_cwt", d.net_of_cwt); fill("gmail_url", d.url);
+    if (d.due_on && (!r.released_on || d.due_on >= r.released_on)) fill("due_on", d.due_on);
+    if (d.coverage && d.coverage.from) fill("coverage_period", fmtDate(d.coverage.from) + " – " + fmtDate(d.coverage.to));
+    if (d.billing && d.billing.from) fill("billing_period", fmtDate(d.billing.from) + " – " + fmtDate(d.billing.to));
+    if (d.cwt > 0 && !r.cwt_applicable && r.cwt_amount == null) { r.cwt_applicable = true; r.cwt_amount = d.cwt; }
+    r.from_mail = true;
+    writeSoa(r);
+    return true;
+  }
+  /** Marks the given SOAs paid (or their 2307 received) from a Maxicare receipt. */
+  function mbPay(d, hits, only2307) {
+    var on = mbDay(d.paid_on) || mbDay(d.seen) || today(), cash = (d.cash || 0) + (d.check || 0), amt = d.amount || cash + (d.cwt || 0);
+    hits.forEach(function (x) {
+      var r = Object.assign({}, x);
+      if (!only2307) {
+        if (!r.released_on) r.released_on = on;
+        r.paid_on = r.paid_on || on; r.paid_amount = hits.length === 1 ? amt : r.amount;
+        r.payment_ref = r.payment_ref || d.no; r.provider_receipt_no = r.provider_receipt_no || d.no; r.provider_receipt_on = r.provider_receipt_on || on;
+      }
+      if ((d.cwt || 0) > 0 && !r.form_2307_on) { r.cwt_applicable = true; if (r.cwt_amount == null && hits.length === 1) r.cwt_amount = d.cwt; r.form_2307_on = on; }
+      writeSoa(r);
+      addEvent(r.id, "note", "Maxicare receipt " + d.no + (only2307 ? " (withholding tax, 2307)" : "") + " from Gmail, " + peso(only2307 ? d.cwt : amt));
+    });
+    return hits.map(function (x) { return x.id; }).join(",");
+  }
+  function mbReceipt(d) {
+    var mine = mbOf(d.account), cash = (d.cash || 0) + (d.check || 0), cwt = d.cwt || 0, amt = d.amount || cash + cwt, hit;
+    if (B.soas.some(function (x) { return mbMx(x) && (x.provider_receipt_no === d.no || x.payment_ref === d.no); })) return "had";
+    if (cwt > 0 && !cash) {
+      hit = mbSubset(mine.filter(function (x) { return x.paid_on && !x.form_2307_on; }), cwt, function (x) { return x.cwt_amount || 0; });
+      return hit ? mbPay(d, hit, true) : null;
+    }
+    var open = mine.filter(function (x) { return !x.paid_on && x.amount > 0 && x.stage !== "closed"; });
+    hit = mbSubset(open, amt, function (x) { return x.amount; }) || (cash ? mbSubset(open, cash, function (x) { return x.net_of_cwt != null ? x.net_of_cwt : x.amount; }) : null);
+    return hit ? mbPay(d, hit, false) : null;
+  }
+  function mbNotice(d) {
+    var on = mbDay(d.seen) || today(), hits = d.no ? B.soas.filter(function (x) { return mbMx(x) && String(x.soa_no).toUpperCase() === d.no; }) : [];
+    if (!hits.length) hits = (d.account ? mbOf(d.account) : []).concat(d.account_no ? B.soas.filter(function (x) { return mbMx(x) && x.account_no === d.account_no; }) : []);
+    hits = hits.filter(function (x, i) { return !x.paid_on && x.stage !== "closed" && hits.indexOf(x) === i; });
+    if (!hits.length) return null;
+    hits.forEach(function (x) {
+      if (d.kind === "suspension") { if (!x.suspended_on || x.suspended_on < on) x.suspended_on = on; addEvent(x.id, "note", "Maxicare sent a suspension notice (Gmail)"); }
+      else { if (!x.followup_on || x.followup_on < on) x.followup_on = on; addEvent(x.id, "follow_up", "Maxicare sent an urgent follow-up on this pending SOA (Gmail)"); }
+    });
+    return hits.length;
+  }
+  function mbSig(d) { return d.kind === "statement" ? "s" + (d.total == null ? "" : d.total) : d.kind.charAt(0); }
+  var MB_ORDER = { statement: 0, receipt: 1, suspension: 2, followup: 2 };
+  function mbApply() {
+    if (!me || !can("billing.create") || !MB.docs.length) return;
+    var done = B.mailDone = B.mailDone || {}, n = { st: 0, rc: 0, nt: 0 }, un = [];
+    var docs = MB.docs.filter(function (d) { return d && d.id && MB_ORDER[d.kind] != null; }).sort(function (a, b) {
+      return MB_ORDER[a.kind] - MB_ORDER[b.kind] || String(a.statement_on || a.paid_on || a.seen || "").localeCompare(String(b.statement_on || b.paid_on || b.seen || ""));
+    });
+    docs.forEach(function (d) {
+      if (done[d.id] === mbSig(d) || done[d.id] === "ignored") return;
+      try {
+        if (d.kind === "statement") { if (d.no && mbStatement(d)) { done[d.id] = mbSig(d); n.st++; } }
+        else if (d.kind === "receipt") { if (mbReceipt(d)) { done[d.id] = mbSig(d); n.rc++; } else un.push(d); }
+        else if (mbNotice(d)) { done[d.id] = mbSig(d); n.nt++; }
+      } catch (err) { try { console.warn("billing email", d.id, err && err.message); } catch (x) { /* quiet */ } }
+    });
+    MB.unmatched = un.sort(function (a, b) { return String(b.paid_on || b.seen || "").localeCompare(String(a.paid_on || a.seen || "")); });
+    if (n.st + n.rc + n.nt) {
+      var parts = []; if (n.st) parts.push(plural(n.st, "statement")); if (n.rc) parts.push(plural(n.rc, "receipt")); if (n.nt) parts.push(plural(n.nt, "notice"));
+      commit("From Gmail: " + parts.join(", "));
+    } else if (S.view === "billing") render();
+    if (Z.modal && Z.modal.kind === "mbrcpt") drawModal();
+  }
+  function mbSoon() { clearTimeout(MB.t); MB.t = setTimeout(mbApply, 600); }
+  (function mbConnect() {
+    var cl = window.claude; if (!cl || !cl.use) return;
+    cl.use("db").then(function (db) {
+      if (!db) return;
+      try {
+        db.collection("mailbill").onSnapshot(function (q) {
+          MB.docs = (q.docs || []).map(function (x) { return typeof x.data === "function" ? x.data() : x.data; }).filter(Boolean);
+          MB.on = MB.on || MB.docs.length > 0; mbSoon();
+        }, function () { /* no billing emails here */ });
+        db.doc("meta/mailsync").onSnapshot(function (x) {
+          MB.meta = x && x.exists ? (typeof x.data === "function" ? x.data() : x.data) : null;
+          if (MB.meta) MB.on = true; if (S.view === "billing") render();
+        }, function () { /* optional */ });
+      } catch (err) { /* this page has no shared database */ }
+    }, function () { /* no db */ });
+  })();
+  function mbSince(days) { return daysAgo(days); }
+  function mailBar() {
+    var mx = B.soas.filter(mbMx), from = mbSince(30), sum = function (a, f) { return a.reduce(function (t, s) { return t + (Number(f(s)) || 0); }, 0); };
+    var billed = mx.filter(function (s) { return s.released_on && s.released_on >= from; });
+    var paid = mx.filter(function (s) { return s.paid_on && s.paid_on >= from; });
+    var tax = B.soas.filter(function (s) { return flags(s).m2307; });
+    var susp = {}; B.soas.forEach(function (s) { if (flags(s).suspended) susp[mbNorm(s.account_name)] = 1; });
+    var m = MB.meta || {}, at = m.at ? new Date(m.at) : null, un = MB.unmatched.length;
+    var h = '<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin-bottom:10px"><b>Maxicare billing emails</b><span class="muted">From karlaluansing.maxicare@gmail.com since Jan 1, 2026 · ' +
+      (MB.docs.length ? plural(MB.docs.length, "email") : "nothing yet") + (at && !isNaN(at) ? " · last checked " + e(at.toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })) : "") +
+      (m.caughtUp ? " · up to date" : " · still reading older emails") + '</span>' +
+      (un && can("billing.edit") ? '<button class="btn sm pri" data-z1="mbrcpt" style="margin-left:auto">Match ' + plural(un, "receipt") + '</button>' : "") + '</div>' +
+      '<div class="tiles" style="margin:0">' +
+      tile("Billed, last 30 days", peso(sum(billed, function (s) { return s.amount; })), plural(billed.length, "statement")) +
+      tile("Collected, last 30 days", peso(sum(paid, function (s) { return s.paid_amount; })), plural(paid.length, "SOA") + " paid") +
+      tile("2307 to collect", peso(sum(tax, function (s) { return s.cwt_amount; })), plural(tax.length, "paid SOA") + " missing it") +
+      tile("Suspension notices", String(Object.keys(susp).length), "accounts with unpaid SOAs") + '</div></div>';
+    return h;
+  }
+  function mbCands(d) {
+    var cwtOnly = (d.cwt || 0) > 0 && !((d.cash || 0) + (d.check || 0)), amt = d.amount || 0, mine = mbOf(d.account);
+    var ok = function (x) { return mbMx(x) && x.stage !== "closed" && (cwtOnly ? x.paid_on && !x.form_2307_on : !x.paid_on); };
+    var near = B.soas.filter(function (x) { return ok(x) && mine.indexOf(x) < 0 && amt > 0 && Math.abs((x.amount || 0) - amt) <= 1; });
+    return mine.filter(ok).sort(mbOld).concat(near).slice(0, 40);
+  }
+  function mbModal() {
+    var rows = MB.unmatched;
+    var body = rows.length ? '<p class="small">These Maxicare receipts didn\'t match an unpaid SOA by account and amount. Pick the SOA each one pays, or skip it.</p><div class="tblwrap" style="max-height:56vh;overflow:auto"><table class="t" style="min-width:720px"><tr><th>Receipt</th><th>Account</th><th class="r">Amount</th><th>Pays SOA</th><th></th></tr>' +
+      rows.slice(0, 100).map(function (d) {
+        var c = mbCands(d), cwtOnly = (d.cwt || 0) > 0 && !((d.cash || 0) + (d.check || 0));
+        return '<tr><td><b>' + e(d.no) + '</b><div class="muted small">' + fmtDate(mbDay(d.paid_on) || mbDay(d.seen)) + (d.url ? ' · <a href="' + e(d.url) + '" target="_blank" rel="noopener">Email</a>' : "") + '</div></td><td>' + e(d.account || "—") + '</td><td class="r num">' + peso(d.amount) +
+          '<div class="muted small">' + (d.cash ? "Cash " + peso(d.cash) + " " : "") + (d.check ? "Check " + peso(d.check) + " " : "") + (d.cwt ? "CWT " + peso(d.cwt) : "") + '</div></td><td>' +
+          (c.length ? '<select class="inp" data-mbsel="' + e(d.id) + '" aria-label="SOA for ' + e(d.no) + '"><option value="">Choose…</option>' + c.map(function (x) { return '<option value="' + e(x.id) + '">' + e(x.soa_no + " · " + x.account_name.slice(0, 40) + " · " + peso(x.amount) + " · due " + fmtDate(x.due_on)) + '</option>'; }).join("") + '</select>' : '<span class="muted small">No ' + (cwtOnly ? "paid SOA missing a 2307" : "unpaid SOA") + ' for this account yet</span>') +
+          '</td><td style="white-space:nowrap">' + (c.length ? '<button type="button" class="btn sm pri" data-z1="mbmatch" data-id="' + e(d.id) + '">Match</button> ' : "") + '<button type="button" class="btn sm" data-z1="mbskip" data-id="' + e(d.id) + '">Skip</button></td></tr>';
+      }).join("") + '</table></div>' : '<p class="muted">Every Maxicare receipt is matched to its SOA.</p>';
+    return '<div class="modal z1-wide" role="dialog" aria-modal="true" aria-label="Match Maxicare receipts">' + head("Match Maxicare receipts (" + rows.length + ")") +
+      '<div class="mbd">' + body + errLine() + '</div><div class="mft"><button class="btn pri" data-z1="close">Done</button></div></div>';
+  }
+  function mbMatch(id) {
+    var d = MB.unmatched.filter(function (x) { return x.id === id; })[0]; if (!d) return;
+    var sel = scrim.querySelector('[data-mbsel="' + id + '"]'), s = sel && soa(sel.value);
+    if (!s) throw new Error("Choose the SOA that receipt " + d.no + " pays.");
+    var cwtOnly = (d.cwt || 0) > 0 && !((d.cash || 0) + (d.check || 0));
+    mbPay(d, [s], cwtOnly); B.mailDone = B.mailDone || {}; B.mailDone[d.id] = mbSig(d);
+    MB.unmatched = MB.unmatched.filter(function (x) { return x !== d; }); Z.err = "";
+    commit("Receipt " + d.no + " matched to SOA " + s.soa_no); drawModal();
+  }
+  function mbSkip(id) {
+    B.mailDone = B.mailDone || {}; B.mailDone[id] = "ignored";
+    MB.unmatched = MB.unmatched.filter(function (x) { return x.id !== id; }); commit(); drawModal();
+  }
+
   /* ---------- page state ---------- */
   var Z = { tab: "soas", fStage: "all", fProv: "all", fNeed: false, q: "", modal: null, err: "", step: null };
 
@@ -284,12 +466,12 @@
     var btns = "";
     if (Z.tab === "soas") {
       if (can("billing.export")) btns += '<button class="btn sm" data-z1="export">Export CSV</button>';
-      if (can("billing.create")) btns += '<button class="btn sm" data-z1="gmail">Find SOAs in Gmail</button><button class="btn sm" data-z1="import">Import CSV</button><button class="btn sm pri" data-z1="newsoa">Add SOA</button>';
+      if (can("billing.create")) btns += (MB.on ? "" : '<button class="btn sm" data-z1="gmail">Find SOAs in Gmail</button>') + '<button class="btn sm" data-z1="import">Import CSV</button><button class="btn sm pri" data-z1="newsoa">Add SOA</button>';
     } else if (can("billing.create")) btns += '<button class="btn sm pri" data-z1="newpayout">Record payout</button>';
     var tabs = '<div class="chips"><button class="chip" data-z1="tab" data-v="soas" aria-pressed="' + (Z.tab === "soas") + '">SOAs (' + B.soas.length + ')</button>' +
       '<button class="chip" data-z1="tab" data-v="payouts" aria-pressed="' + (Z.tab === "payouts") + '">Payouts and Karla\'s receipts (' + B.payouts.length + ')</button></div>';
     return '<div class="ph"><div><h2>Billing & SOA</h2><p>Every SOA from release to client payment, provider receipt, 2307, commission and Karla\'s receipt. Kept in this browser.</p></div><div class="actions">' + btns + '</div></div>' +
-      (Z.tab === "soas" ? gmailBar() : "") + tabs + (Z.tab === "soas" ? soaList() : payoutList());
+      (Z.tab === "soas" ? (MB.on ? mailBar() : gmailBar()) : "") + tabs + (Z.tab === "soas" ? soaList() : payoutList());
   }
 
   function soaList() {
@@ -336,6 +518,8 @@
   function flagChips(s) {
     if (s.stage === "closed") return "";
     var f = flags(s), h = "";
+    if (f.suspended) h += '<span class="s s-bad" title="Maxicare sent a suspension notice">Suspension notice</span> ';
+    else if (f.followup) h += '<span class="s s-warn" title="Maxicare sent an urgent follow-up">Maxicare follow-up</span> ';
     if (f.overdue) h += '<span class="s s-bad">' + f.overdue + ' d overdue</span> ';
     if (f.m2307) h += '<span class="s s-warn">2307 missing</span> ';
     if (f.stuck) h += '<span class="s s-warn">' + f.stuck + ' d in stage</span>';
@@ -369,6 +553,7 @@
     else if (m.kind === "link") h = linkModal(payout(m.id));
     else if (m.kind === "import") h = importModal();
     else if (m.kind === "gmail") h = gmailModal();
+    else if (m.kind === "mbrcpt") h = mbModal();
     else if (m.kind === "export") h = '<div class="modal z1-wide" role="dialog" aria-modal="true" aria-label="Export SOAs">' + head("Export SOAs (" + B.soas.length + ")") +
       '<div class="mbd"><p class="small">Copy this and paste it into Excel or Google Sheets.</p><pre class="z1-pre" id="z1Csv">' + e(m.csv) + '</pre></div>' +
       '<div class="mft"><button class="btn" data-z1="close">Close</button><button class="btn pri" data-z1="copycsv">Copy CSV</button></div></div>';
@@ -404,7 +589,9 @@
       '<div class="mbd"><div><div class="z1-flags"><span class="s ' + stageTone(s.stage) + '">' + e(info.label) + '</span>' + flagChips(s) + '</div>' + track +
       (info.next ? '<p class="small muted">Next: ' + e(info.next) + '</p>' : "") + '</div>' +
       (steps ? '<div class="actions">' + steps + '</div>' : "") + stepForm + errLine() +
-      '<div class="z1-kv">' + kv("Account", e(s.account_name)) + kv("Product", e(s.product || "—")) + kv("Coverage", e(s.coverage_period || "—")) + kv("Amount", peso(s.amount)) +
+      '<div class="z1-kv">' + kv("Account", e(s.account_name) + (s.account_no ? ' <span class="muted small">' + e(s.account_no) + '</span>' : "")) + kv("Product", e(s.product || "—")) + kv("Coverage", e(s.coverage_period || "—")) + kv("Amount", peso(s.amount)) +
+      (s.billing_period ? kv("Billing period", e(s.billing_period)) : "") + (s.net_of_cwt != null ? kv("Net of withholding tax", peso(s.net_of_cwt)) : "") +
+      (s.suspended_on ? kv("Suspension notice", fmtDate(s.suspended_on)) : "") + (s.followup_on ? kv("Maxicare follow-up", fmtDate(s.followup_on)) : "") +
       kv("Released", fmtDate(s.released_on)) + kv("Due", fmtDate(s.due_on)) + kv("Client paid", fmtDate(s.paid_on) + (s.paid_on ? " · " + peso(s.paid_amount) : "")) + kv("Payment ref.", e(s.payment_ref || "—")) +
       kv("Provider receipt", e(s.provider_receipt_no || "—") + (s.provider_receipt_on ? " · " + fmtDate(s.provider_receipt_on) : "")) +
       kv("CWT / 2307", s.cwt_applicable ? peso(s.cwt_amount) + " · 2307 " + (s.form_2307_on ? fmtDate(s.form_2307_on) : "missing") : "Not applicable") +
@@ -600,6 +787,9 @@
       case "import": openModal({ kind: "import" }); return;
       case "gmail": openModal({ kind: "gmail" }); if (!GM.list.length || GM.err) gmScan(false); return;
       case "gmailmore": gmScan(true); return;
+      case "mbrcpt": openModal({ kind: "mbrcpt" }); return;
+      case "mbmatch": mbMatch(id); return;
+      case "mbskip": mbSkip(id); return;
       case "gmailrefresh": gmScan(false); return;
       case "gmailall": GM.list.forEach(function (x) { if (!x.have) { GM.pick[x.no] = v === "on"; GM.user[x.no] = 1; } }); drawModal(); return;
       case "link": openModal({ kind: "link", id: m.id }); return;
