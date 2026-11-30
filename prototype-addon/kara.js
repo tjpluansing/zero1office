@@ -465,7 +465,7 @@
   var tk = { el: null, timer: null, hide: null, voice: false, typing: false, hover: false };
   function talker() {
     if (tk.el) return tk.el;
-    var el = document.createElement("div"); el.className = "z1k-talk"; el.hidden = true; el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
+    var el = document.createElement("div"); el.className = "z1k-talk flip"; el.hidden = true; el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
     el.innerHTML = '<div class="z1k-tface" data-z1k="talkopen" title="Ask Kara"><span class="z1k-ring"></span><span class="z1k-ring r2"></span><span class="z1k-tav"></span>' +
       '<span class="z1k-tname" aria-hidden="true">Kara</span><span class="z1k-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>' +
       '<div class="z1k-tcap"><b>Kara</b><span class="z1k-ttext"></span></div><button class="z1k-tx" data-z1k="talkx" aria-label="Stop Kara talking">✕</button>';
@@ -480,19 +480,35 @@
       if (!drag) return; var x = ev.clientX - drag.dx, y = ev.clientY - drag.dy;
       var f = face.getBoundingClientRect();
       if (!drag.moved && Math.abs(x - f.left) + Math.abs(y - f.top) < 4) return;
-      drag.moved = true; setPos(el, x, y);
+      drag.moved = true; setPos(el, x, y); placeCard();
     });
     face.addEventListener("pointerup", function () {
-      if (drag && drag.moved) { var r = face.getBoundingClientRect(); try { localStorage.setItem("ak-kara-pos", JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch (err) { /* optional */ } face.__dragged = true; setTimeout(function () { face.__dragged = false; }, 0); }
-      drag = null;
+      if (drag && drag.moved) { var r = face.getBoundingClientRect(); try { localStorage.setItem("ak-kara-pos2", JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch (err) { /* optional */ } face.__dragged = true; setTimeout(function () { face.__dragged = false; }, 0); }
+      drag = null; placeCard();
     });
     tk.el = el; return el;
   }
   // Where she was dragged to, kept on screen when the window is smaller (or a phone).
   function place(el) {
-    var pos = null; try { pos = JSON.parse(localStorage.getItem("ak-kara-pos") || "null"); } catch (err) { /* optional */ }
-    if (!pos || !(pos.x >= 0) || !(pos.y >= 0)) return;
-    setPos(el, pos.x, pos.y);
+    var pos = null; try { pos = JSON.parse(localStorage.getItem("ak-kara-pos2") || "null"); } catch (err) { /* optional */ }
+    if (!pos || !(pos.x >= 0) || !(pos.y >= 0)) { el.classList.add("flip"); ["left", "right", "top", "bottom"].forEach(function (k) { el.style[k] = ""; }); }
+    else setPos(el, pos.x, pos.y);
+    placeCard();
+  }
+  /* Her pop-up card sits beside her face (Paolo, 2026-11-30: "Kara Popup window should be beside the floating Kara"):
+     to her left when she is on the right half of the screen, else to her right, bottom-aligned with her face.
+     While the card is up her caption bubble steps aside, since the card says the same thing. */
+  function placeCard() {
+    var el = tk.el;
+    if (typeof card === "undefined" || !card) return;
+    if (!el || el.hidden || card.hidden) { card.style.left = card.style.right = card.style.top = card.style.bottom = ""; if (el) el.classList.remove("carded"); return; }
+    var f = el.querySelector(".z1k-tface").getBoundingClientRect(), cw = Math.min(340, innerWidth - 32), gap = 12;
+    el.classList.add("carded");
+    var right = f.left + f.width / 2 > innerWidth / 2;
+    if (innerWidth < 560) { card.style.left = "16px"; card.style.right = "16px"; card.style.top = "auto"; card.style.bottom = Math.max(16, innerHeight - f.top + gap) + "px"; return; }
+    card.style.top = "auto"; card.style.bottom = Math.max(8, innerHeight - f.bottom) + "px";
+    if (right) { card.style.left = "auto"; card.style.right = Math.max(8, innerWidth - f.left + gap) + "px"; }
+    else { card.style.right = "auto"; card.style.left = Math.min(innerWidth - cw - 8, f.right + gap) + "px"; }
   }
   // x, y = top-left of her face. On the right half of the screen the caption goes to her left so it stays on screen.
   function setPos(el, x, y) {
@@ -533,7 +549,7 @@
   function barDone() { clearTimeout(tk.bar); scrim.classList.remove("z1k-speaking"); }
   function talkDone() { barDone(); if (!tk.el) return; if (tk.voice && tk.typing) { tk.voice = false; return; } tk.el.classList.remove("talking"); schedHide(); }
   function schedHide() { clearTimeout(tk.hide); tk.hide = setTimeout(function () { if (tk.hover || !tk.el || tk.el.classList.contains("talking")) return; tk.el.classList.remove("said"); dock(); }, 7000); }
-  function talkHide() { clearInterval(tk.timer); clearTimeout(tk.hide); if (tk.el) { tk.el.hidden = true; tk.el.classList.remove("talking", "said"); } }
+  function talkHide() { clearInterval(tk.timer); clearTimeout(tk.hide); if (tk.el) { tk.el.hidden = true; tk.el.classList.remove("talking", "said"); } placeCard(); }
   // Always on screen (Paolo, 2026-11-30: "always show floating Kara"): when she isn't talking she waits in her corner
   // with her name under her face; click to open Ask Kara. Hidden only while the bar is open, before sign-in, or when
   // "Floating Kara" is switched off.
@@ -572,7 +588,7 @@
     ".z1k-card{position:fixed;right:16px;bottom:80px;z-index:140;width:min(340px,calc(100% - 32px));background:var(--surface);color:var(--ink);border:1px solid var(--gold);border-radius:14px;box-shadow:0 20px 50px -20px rgb(0 0 0 / .5);padding:12px;display:grid;gap:8px;font-size:13px}" +
     ".z1k-card .hd{display:flex;gap:8px;align-items:center}.z1k-card .hd b{flex:1}.z1k-card p{margin:0;line-height:1.45}" +
     "@media (prefers-reduced-motion:no-preference){.z1k-card{animation:z1kIn .2s ease-out}@keyframes z1kIn{from{opacity:0;translate:0 8px}to{opacity:1;translate:0 0}}}" +
-    ".z1k-talk{position:fixed;left:16px;bottom:16px;z-index:160;display:flex;align-items:flex-end;gap:10px;max-width:min(420px,calc(100% - 32px));pointer-events:none}" +
+    ".z1k-talk{position:fixed;right:16px;bottom:76px;z-index:160;display:flex;align-items:flex-end;gap:10px;max-width:min(420px,calc(100% - 32px));pointer-events:none}" +
     ".z1k-talk>*{pointer-events:auto}.z1k-tface{position:relative;width:76px;height:76px;flex:none;cursor:grab;touch-action:none;display:grid;place-items:center;border-radius:50%;background:radial-gradient(circle at 50% 40%,var(--gold-soft),var(--surface));box-shadow:0 14px 34px -12px rgb(0 0 0 / .5);border:2px solid var(--gold)}" +
     ".z1k-tface:active{cursor:grabbing}.z1k-tav .av{width:64px;height:64px;border-radius:50%}.z1k-tav .av img{border-radius:50%}.z1k-tav .av .st{display:none}" +
     ".z1k-ring{position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--gold);opacity:0}" +
@@ -581,7 +597,7 @@
     ".z1k-tcap{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:8px 11px;font-size:13px;line-height:1.45;box-shadow:0 14px 34px -14px rgb(0 0 0 / .45);margin-bottom:22px;min-width:0}" +
     ".z1k-tcap b{display:block;font:700 11px var(--body);color:var(--brand);letter-spacing:.04em;text-transform:uppercase;margin-bottom:1px}" +
     ".z1k-tx{align-self:flex-start;border:0;background:var(--surface);color:var(--muted);border-radius:50%;width:22px;height:22px;cursor:pointer;box-shadow:0 4px 12px -6px rgb(0 0 0 / .4);font-size:11px;flex:none}" +
-    ".z1k-talk.flip{flex-direction:row-reverse}.z1k-talk:not(.said) .z1k-tcap,.z1k-talk:not(.said) .z1k-tx{display:none}" +
+    ".z1k-talk.flip{flex-direction:row-reverse}.z1k-talk.carded .z1k-tcap,.z1k-talk.carded .z1k-tx{display:none}.z1k-talk.flip .z1k-tcap{border-radius:14px 14px 4px 14px}.z1k-talk:not(.said) .z1k-tcap,.z1k-talk:not(.said) .z1k-tx{display:none}" +
     ".z1k-tname{position:absolute;bottom:-8px;left:50%;translate:-50% 0;font:700 10px var(--body);letter-spacing:.04em;padding:1px 8px;border-radius:999px;background:var(--brand);color:var(--surface);transition:opacity .2s}" +
     ".z1k-talk.talking .z1k-tname{opacity:0}.z1k-tface:hover{box-shadow:0 0 0 3px var(--gold-soft),0 14px 34px -12px rgb(0 0 0 / .5)}" +
     ".z1k-mouth{position:absolute;left:50%;top:52.5%;width:13%;height:8%;translate:-50% -50%;border-radius:40% 40% 50% 50%/30% 30% 70% 70%;background:radial-gradient(ellipse at 50% 85%,#e0707a 0 38%,#5b1a22 42%);box-shadow:0 0 0 1px #b86a5e;opacity:0;scale:1 .2;pointer-events:none;transition:opacity .15s}" +
@@ -691,13 +707,13 @@
 
   /* ---------- Kara speaks up: daily briefing and nudges ---------- */
   var cardFor = null, seenNeeds = null, seenAp = null;
-  function hideCard() { card.hidden = true; cardFor = null; }
+  function hideCard() { card.hidden = true; cardFor = null; placeCard(); }
   function showCard(title, text, go2, kind, spoken) {
     if (K.open) return;
     var k = kara();
     card.innerHTML = '<div class="hd">' + (k ? av(k, 26, "xs") : "") + "<b>" + h(title) + '</b><button class="dots" data-z1k="cardx" aria-label="Dismiss">✕</button></div><p>' + h(text) + '</p><div class="actions">' +
       (go2 ? '<button class="btn pri sm" data-z1k="cardgo" data-v="' + h(go2) + '">Open</button>' : "") + '<button class="btn sm" data-z1k="cardopen">Ask Kara</button></div>';
-    card.hidden = false; cardFor = kind;
+    card.hidden = false; cardFor = kind; dock(); placeCard();
     speak(spoken || title + ". " + text, title);
   }
   function signedIn() { return !!me() && !document.body.classList.contains("z1-locked"); }

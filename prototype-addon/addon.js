@@ -77,7 +77,7 @@
   /* ---------- 2. SOA tracker data ---------- */
   var PROV = ["Maxicare", "Medicard", "Intellicare", "IMS", "KHL", "FWD"];
   var STAGES = [
-    { id: "draft", label: "Draft", short: "Draft", next: "Add the release date once the SOA goes to the client" },
+    { id: "draft", label: "Pending", short: "Pending", next: "Add the release date once the SOA goes to the client" },
     { id: "awaiting_payment", label: "SOA released, awaiting client payment", short: "Awaiting payment", next: "Follow up the client for payment" },
     { id: "awaiting_docs", label: "Paid, awaiting provider receipt / 2307", short: "Receipt / 2307", next: "Get the provider's receipt and the client's 2307" },
     { id: "awaiting_commission", label: "Awaiting commission", short: "Awaiting commission", next: "Wait for the provider's commission payout" },
@@ -599,9 +599,9 @@
       '<button class="chip" data-z1="fneed" aria-pressed="' + Z.fNeed + '">Needs attention only</button>' +
       (Z.fStage !== "all" || Z.fProv !== "all" || Z.fNeed || Z.q ? '<button class="btn sm" data-z1="fclear">Clear filters</button>' : "") + '</div>';
     var provCol = rows.some(function (s) { return s.provider !== rows[0].provider; }), flagCol = rows.some(function (s) { return flagChips(s); });
-    var table = rows.length ? '<div class="tblwrap"><table class="t"><thead><tr><th>SOA</th><th>Account</th>' + (provCol ? '<th>Provider</th>' : "") + '<th class="r">Amount</th><th>Due</th><th>Stage</th>' + (flagCol ? '<th>Flags</th>' : "") + '</tr></thead><tbody>' +
+    var table = rows.length ? '<div class="tblwrap"><table class="t"><thead><tr><th>SOA</th><th>Account</th><th>SOA date</th>' + (provCol ? '<th>Provider</th>' : "") + '<th class="r">SOA amount</th><th>Due date</th><th>Stage</th>' + (flagCol ? '<th>Flags</th>' : "") + '</tr></thead><tbody>' +
       rows.map(function (s) {
-        return '<tr class="z1-tr" data-z1="opensoa" data-id="' + s.id + '"><td><b>' + e(s.soa_no) + '</b></td><td>' + e(s.account_name) + '<div class="muted small">' + e(s.product || (provCol ? "" : s.provider)) + '</div></td>' + (provCol ? '<td>' + e(s.provider) + '</td>' : "") +
+        return '<tr class="z1-tr" data-z1="opensoa" data-id="' + s.id + '"><td><b>' + e(s.soa_no) + '</b></td><td>' + e(s.account_name) + '<div class="muted small">' + e(s.product || (provCol ? "" : s.provider)) + '</div></td><td>' + fmtDate(s.released_on) + '</td>' + (provCol ? '<td>' + e(s.provider) + '</td>' : "") +
           '<td class="r num">' + peso(s.amount) + '</td><td>' + fmtDate(s.due_on) + '</td><td><span class="s ' + stageTone(s.stage) + '">' + e(stageInfo(s.stage).short) + '</span></td>' + (flagCol ? '<td>' + flagChips(s) + '</td>' : "") + '</tr>';
       }).join("") + '</tbody></table></div>' : '<div class="empty">No SOAs match these filters.</div>';
     return tiles + stages + agingHtml + '<div class="card pad">' + filters + table + '</div>';
@@ -682,10 +682,10 @@
       '<div class="mbd"><div><div class="z1-flags"><span class="s ' + stageTone(s.stage) + '">' + e(info.label) + '</span>' + flagChips(s) + '</div>' + track +
       (info.next ? '<p class="small muted">Next: ' + e(info.next) + '</p>' : "") + '</div>' +
       (steps ? '<div class="actions">' + steps + '</div>' : "") + stepForm + errLine() +
-      '<div class="z1-kv">' + kv("Account", e(s.account_name) + (s.account_no ? ' <span class="muted small">' + e(s.account_no) + '</span>' : "")) + kv("Product", e(s.product || "—")) + kv("Coverage", e(s.coverage_period || "—")) + kv("Amount", peso(s.amount)) +
+      '<div class="z1-kv">' + kv("Account", e(s.account_name) + (s.account_no ? ' <span class="muted small">' + e(s.account_no) + '</span>' : "")) + kv("Product", e(s.product || "—")) + kv("Coverage", e(s.coverage_period || "—")) + kv("SOA amount", peso(s.amount)) +
       (s.billing_period ? kv("Billing period", e(s.billing_period)) : "") + (s.net_of_cwt != null ? kv("Net of withholding tax", peso(s.net_of_cwt)) : "") +
       (s.suspended_on ? kv("Suspension notice", fmtDate(s.suspended_on)) : "") + (s.followup_on ? kv("Maxicare follow-up", fmtDate(s.followup_on)) : "") +
-      kv("Released", fmtDate(s.released_on)) + kv("Due", fmtDate(s.due_on)) + kv("Client paid", fmtDate(s.paid_on) + (s.paid_on ? " · " + peso(s.paid_amount) : "")) + kv("Payment ref.", e(s.payment_ref || "—")) +
+      kv("SOA date", fmtDate(s.released_on)) + kv("Due date", fmtDate(s.due_on)) + kv("Client paid", fmtDate(s.paid_on) + (s.paid_on ? " · " + peso(s.paid_amount) : "")) + kv("Payment ref.", e(s.payment_ref || "—")) +
       kv("Provider receipt", e(s.provider_receipt_no || "—") + (s.provider_receipt_on ? " · " + fmtDate(s.provider_receipt_on) : "")) +
       kv("CWT / 2307", s.cwt_applicable ? peso(s.cwt_amount) + " · 2307 " + (s.form_2307_on ? fmtDate(s.form_2307_on) : "missing") : "Not applicable") +
       kv("Commission", (s.commission_rate != null ? (Math.round(s.commission_rate * 10000) / 100) + "% · " : "") + peso(s.commission_expected) + " expected" + (s.commission_amount != null ? " · " + peso(s.commission_amount) + " received" : "")) +
