@@ -86,6 +86,11 @@ Kara (Chief of Staff, id `aria`) is the assistant: "Ask Kara" in the top bar, Ct
   voice when "Read replies aloud" is on. Drag her anywhere (position kept in `ak-kara-pos`, kept on screen and the
   caption flips side on the right half), click her to open the bar, ✕ to hide; she fades 7 s after she stops. With
   the bar open, her face in the bar animates instead. Switch: "Floating Kara". Reduced motion: no animation.
+- Always on screen + talking mouth (2026-11-30, "always show floating "Kara"" and "Make her mouth move when she is
+  talking"): once signed in she stays in her corner on every page with a "Kara" name tag; click her to open Ask Kara.
+  Her caption shows only while she talks and folds 7 s after. ✕ stops her talking but keeps her on screen. Hidden only
+  while the Ask Kara bar is open, before sign-in, or with "Floating Kara" off. While she talks a mouth drawn over her
+  lips opens and closes (floating face and the bar avatar; picture avatars only; held half-open with reduced motion).
 - No capability changes.
 
 ## AI brain (`aibrain.js`, Settings > AI brain, Super Admins only)

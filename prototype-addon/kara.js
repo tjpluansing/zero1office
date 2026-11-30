@@ -467,8 +467,8 @@
     if (tk.el) return tk.el;
     var el = document.createElement("div"); el.className = "z1k-talk"; el.hidden = true; el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
     el.innerHTML = '<div class="z1k-tface" data-z1k="talkopen" title="Ask Kara"><span class="z1k-ring"></span><span class="z1k-ring r2"></span><span class="z1k-tav"></span>' +
-      '<span class="z1k-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>' +
-      '<div class="z1k-tcap"><b>Kara</b><span class="z1k-ttext"></span></div><button class="z1k-tx" data-z1k="talkx" aria-label="Hide Kara">✕</button>';
+      '<span class="z1k-tname" aria-hidden="true">Kara</span><span class="z1k-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>' +
+      '<div class="z1k-tcap"><b>Kara</b><span class="z1k-ttext"></span></div><button class="z1k-tx" data-z1k="talkx" aria-label="Stop Kara talking">✕</button>';
     document.body.appendChild(el);
     el.addEventListener("mouseenter", function () { tk.hover = true; });
     el.addEventListener("mouseleave", function () { tk.hover = false; schedHide(); });
@@ -513,9 +513,9 @@
       return;
     }
     var el = talker(), k = kara(), box = el.querySelector(".z1k-tav"), cap = el.querySelector(".z1k-ttext");
-    box.innerHTML = k ? av(k, 64) : ""; if (el.hidden) place(el);
+    box.innerHTML = k ? av(k, 64) : ""; mouth(box); if (el.hidden) place(el);
     clearInterval(tk.timer); clearTimeout(tk.hide);
-    el.hidden = false; el.classList.add("talking"); tk.voice = !!voice; tk.typing = true;
+    el.hidden = false; el.classList.add("talking", "said"); tk.voice = !!voice; tk.typing = true;
     var reduce = false; try { reduce = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (err) { /* optional */ }
     if (reduce) { cap.textContent = t; tk.typing = false; if (!voice) talkDone(); return; }
     var i = 0; cap.textContent = "";
@@ -525,11 +525,25 @@
       if (i >= t.length) { clearInterval(tk.timer); tk.typing = false; if (!tk.voice) talkDone(); }
     }, 33);
   }
+  // A mouth drawn over her lips that opens and closes while she talks (Paolo, 2026-11-30). Only on a picture
+  // avatar, where the lips sit at about the middle of the face; hidden while she is quiet.
+  function mouth(box) { var a = box && box.querySelector(".av"); if (a && a.querySelector("img") && !a.querySelector(".z1k-mouth")) { var m = document.createElement("i"); m.className = "z1k-mouth"; m.setAttribute("aria-hidden", "true"); a.appendChild(m); } }
+  function avMouth(html) { return /<img/.test(html) ? html.replace(/<\/span>$/, '<i class="z1k-mouth" aria-hidden="true"></i></span>') : html; }
   function beat() { var el = tk.el; if (!el) return; el.classList.remove("beat"); void el.offsetWidth; el.classList.add("beat"); }
   function barDone() { clearTimeout(tk.bar); scrim.classList.remove("z1k-speaking"); }
   function talkDone() { barDone(); if (!tk.el) return; if (tk.voice && tk.typing) { tk.voice = false; return; } tk.el.classList.remove("talking"); schedHide(); }
-  function schedHide() { clearTimeout(tk.hide); tk.hide = setTimeout(function () { if (tk.hover || !tk.el || tk.el.classList.contains("talking")) return; tk.el.hidden = true; }, 7000); }
-  function talkHide() { clearInterval(tk.timer); clearTimeout(tk.hide); if (tk.el) { tk.el.hidden = true; tk.el.classList.remove("talking"); } }
+  function schedHide() { clearTimeout(tk.hide); tk.hide = setTimeout(function () { if (tk.hover || !tk.el || tk.el.classList.contains("talking")) return; tk.el.classList.remove("said"); dock(); }, 7000); }
+  function talkHide() { clearInterval(tk.timer); clearTimeout(tk.hide); if (tk.el) { tk.el.hidden = true; tk.el.classList.remove("talking", "said"); } }
+  // Always on screen (Paolo, 2026-11-30: "always show floating Kara"): when she isn't talking she waits in her corner
+  // with her name under her face; click to open Ask Kara. Hidden only while the bar is open, before sign-in, or when
+  // "Floating Kara" is switched off.
+  function dock() {
+    var show = pref("float", true) && !K.open && signedIn();
+    if (!show) { if (tk.el && !tk.el.classList.contains("talking")) talkHide(); return; }
+    var el = talker();
+    if (el.hidden) { var k = kara(), box = el.querySelector(".z1k-tav"); box.innerHTML = k ? av(k, 64) : ""; mouth(box); place(el); el.hidden = false; }
+  }
+  setTimeout(dock, 1500); setInterval(dock, 2000);
 
   function hush() { sayGen++; try { if (T) T.stop(); else speechSynthesis.cancel(); } catch (err) { /* optional */ } if (tk.el) { tk.voice = false; talkDone(); } }
 
@@ -567,7 +581,14 @@
     ".z1k-tcap{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:8px 11px;font-size:13px;line-height:1.45;box-shadow:0 14px 34px -14px rgb(0 0 0 / .45);margin-bottom:22px;min-width:0}" +
     ".z1k-tcap b{display:block;font:700 11px var(--body);color:var(--brand);letter-spacing:.04em;text-transform:uppercase;margin-bottom:1px}" +
     ".z1k-tx{align-self:flex-start;border:0;background:var(--surface);color:var(--muted);border-radius:50%;width:22px;height:22px;cursor:pointer;box-shadow:0 4px 12px -6px rgb(0 0 0 / .4);font-size:11px;flex:none}" +
-    ".z1k-talk.flip{flex-direction:row-reverse}" +
+    ".z1k-talk.flip{flex-direction:row-reverse}.z1k-talk:not(.said) .z1k-tcap,.z1k-talk:not(.said) .z1k-tx{display:none}" +
+    ".z1k-tname{position:absolute;bottom:-8px;left:50%;translate:-50% 0;font:700 10px var(--body);letter-spacing:.04em;padding:1px 8px;border-radius:999px;background:var(--brand);color:var(--surface);transition:opacity .2s}" +
+    ".z1k-talk.talking .z1k-tname{opacity:0}.z1k-tface:hover{box-shadow:0 0 0 3px var(--gold-soft),0 14px 34px -12px rgb(0 0 0 / .5)}" +
+    ".z1k-mouth{position:absolute;left:50%;top:52.5%;width:13%;height:8%;translate:-50% -50%;border-radius:40% 40% 50% 50%/30% 30% 70% 70%;background:radial-gradient(ellipse at 50% 85%,#e0707a 0 38%,#5b1a22 42%);box-shadow:0 0 0 1px #b86a5e;opacity:0;scale:1 .2;pointer-events:none;transition:opacity .15s}" +
+    ".z1k-talk.talking .z1k-mouth,.z1k-speaking .z1k-hav .z1k-mouth{opacity:1}" +
+    "@media (prefers-reduced-motion:no-preference){.z1k-talk.talking .z1k-mouth,.z1k-speaking .z1k-hav .z1k-mouth{animation:z1kMouth .5s linear infinite}}" +
+    "@keyframes z1kMouth{0%{scale:1 .25}18%{scale:1 .95}34%{scale:.92 .4}52%{scale:1 .8}70%{scale:.95 .3}86%{scale:1 .7}100%{scale:1 .25}}" +
+    "@media (prefers-reduced-motion:reduce){.z1k-talk.talking .z1k-mouth,.z1k-speaking .z1k-hav .z1k-mouth{scale:1 .55}}" +
     ".z1k-hav{display:inline-flex;border-radius:50%;flex:none}.z1k-speaking .z1k-hav{box-shadow:0 0 0 3px var(--gold)}" +
     "@media (prefers-reduced-motion:no-preference){.z1k-speaking .z1k-hav{animation:z1kTalk .45s ease-in-out infinite alternate}}" +
     "@media (prefers-reduced-motion:no-preference){.z1k-talk:not([hidden]){animation:z1kFloat .3s ease-out}@keyframes z1kFloat{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}" +
@@ -623,7 +644,7 @@
   function paint() {
     if (!K.open) return;
     var box = document.getElementById("z1k"), i = inp(), keep = i ? i.value : "";
-    var k = kara(), hd = '<div class="z1k-hd">' + (k ? '<span class="z1k-hav">' + av(k, 30) + "</span>" : "") +
+    var k = kara(), hd = '<div class="z1k-hd">' + (k ? '<span class="z1k-hav">' + avMouth(av(k, 30)) + "</span>" : "") +
       '<form data-z1k="form" autocomplete="off"><input class="inp" id="z1kIn" placeholder="Ask Kara… “Brief me”, “Who\'s free?”, “Ask Maya to…”" aria-label="Ask Kara">' +
       (D ? '<button type="button" class="z1k-mic" data-z1k="mic">' + MIC + "</button>" : "") + '<button class="btn pri" type="submit">Go</button></form>' +
       '<button type="button" class="dots" data-z1k="close" aria-label="Close">✕</button></div>';
@@ -722,8 +743,8 @@
     else if (a === "do") { if (K.plan) doPlan(K.plan); }
     else if (a === "cancel") { K.plan = null; K.out = { kind: "help", text: "Okay, nothing done." }; paint(); }
     else if (a === "ex") { var i = inp(), t = b.getAttribute("data-v"); if (t) { if (i) { i.value = t; i.focus(); } return; } if (i) i.value = b.textContent; run(b.textContent); }
-    else if (a === "pref") { var k2 = b.getAttribute("data-v"); setPref(k2, b.checked); if (k2 === "speak" && !b.checked) hush(); if (k2 === "float" && !b.checked) talkHide(); }
-    else if (a === "talkx") { hush(); talkHide(); }
+    else if (a === "pref") { var k2 = b.getAttribute("data-v"); setPref(k2, b.checked); if (k2 === "speak" && !b.checked) hush(); if (k2 === "float") { if (b.checked) dock(); else talkHide(); } }
+    else if (a === "talkx") { hush(); clearInterval(tk.timer); if (tk.el) tk.el.classList.remove("talking", "said"); }
     else if (a === "talkopen") { if (!b.__dragged) open(); }
     else if (a === "cardx") hideCard();
     else if (a === "cardgo") { var v2 = b.getAttribute("data-v"); hideCard(); hush(); go(v2); }
