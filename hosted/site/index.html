@@ -9641,7 +9641,9 @@ body.z1-locked .wrap{visibility:hidden}
    Nico searches for a business type in a city through the viewer's Firecrawl connector, in one of four places:
    - Google Maps listings (firecrawl-maps businesses/search, 10 credits per 20 businesses)
    - company websites, Facebook pages or LinkedIn company pages (firecrawl_search, about 4 credits per 20 results)
-   "Check website" reads one business's website (firecrawl_scrape, 1 to 2 credits) for an email, phone and hiring page.
+   "Check website" reads one business's website (firecrawl_scrape, 1 to 3 credits) for an email, phone and hiring page.
+   Emails come first (Paolo, 2026-11-30): company inboxes are ranked HR, CEO, Admin, Careers, Recruitment, Info, then
+   Sales and other emails; results are sorted with those on top, and "Find emails on N websites" checks them all.
    The viewer ticks the ones to keep and they go to GoHighLevel as contacts tagged "lead-finder", and onto the
    Leads list. Nothing is sent to the businesses. Found leads are kept in S.data.found. */
 (function () {
@@ -9667,7 +9669,7 @@ body.z1-locked .wrap{visibility:hidden}
     var s = 0;
     if (b.phone) s += 15;
     if (b.website) s += 12;
-    if (b.email) s += 20;
+    if (b.email) { var r = bestRank(b); s += 20 + (r <= 1 ? 15 : r <= 4 ? 10 : r === 5 ? 5 : 0); }
     if (b.hiring) s += 8;
     if (b.fb || b.li) s += 5;
     if (b.rating >= 4.5) s += 5;
@@ -9675,19 +9677,55 @@ body.z1-locked .wrap{visibility:hidden}
     return s;
   }
   // Put saved finds on the Leads list (LEADS is emptied at load, so add them back once).
-  function toLead(b) { return { n: b.name, k: b.kind || "", c: b.city || "", staff: "", s: score(b), tags: ["lead-finder"].concat(b.inGhl ? ["in GoHighLevel"] : []) }; }
+  function roleOf(b) { return b.email ? emailRole(b.email).label : ""; }
+  function toLead(b) {
+    return { n: b.name, k: b.kind || "", c: b.city || "", staff: "", s: score(b), e: b.email || "",
+      tags: ["lead-finder"].concat(b.email ? [b.email] : [], b.inGhl ? ["in GoHighLevel"] : []) };
+  }
   if (typeof LEADS !== "undefined" && Array.isArray(LEADS)) S.data.found.forEach(function (b) { LEADS.push(toLead(b)); });
 
   /* ---------- reading phone numbers, emails and names out of search text ---------- */
   var PHONE = /(?:\+?63[\s.-]?|0)9\d{2}[\s.-]?\d{3}[\s.-]?\d{4}|\(?0?2\)?[\s.-]?[38]\d{3}[\s.-]?\d{4}/;
   var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-  var NOT_EMAIL = /\.(png|jpe?g|gif|webp|svg)$|example\.|sentry|wixpress|@2x/i;
+  var NOT_EMAIL = /\.(png|jpe?g|gif|webp|svg|css|js)$|example\.|sentry|wixpress|@2x|^(no-?reply|donotreply|mailer-daemon|postmaster|webmaster|privacy|abuse|dpo)@|^u00/i;
   function phoneIn(t) { var m = PHONE.exec(String(t || "")); return m ? m[0].trim() : ""; }
-  function emailsIn(t) { return (String(t || "").match(EMAIL) || []).filter(function (e) { return !NOT_EMAIL.test(e); }); }
-  function bestEmail(list) {
-    var hr = list.filter(function (e) { return /^(hr|careers?|jobs|recruit|hiring|people|talent)/i.test(e); })[0];
-    return hr || list.filter(function (e) { return /^(info|hello|contact|admin|sales|inquir)/i.test(e); })[0] || list[0] || "";
+  // "hr [at] acme [dot] com.ph" and "mailto:" links count too
+  function deobfuscate(t) {
+    return String(t || "").replace(/%40/g, "@").replace(/\s*[[({]\s*at\s*[\])}]\s*/gi, "@").replace(/\s*[[({]\s*dot\s*[\])}]\s*/gi, ".");
   }
+  function emailsIn(t) {
+    var seen = {}, out = [];
+    (deobfuscate(t).match(EMAIL) || []).forEach(function (e) {
+      e = e.replace(/^mailto:/i, "").replace(/\.+$/, "").toLowerCase();
+      if (!NOT_EMAIL.test(e) && !seen[e]) { seen[e] = 1; out.push(e); }
+    });
+    return out;
+  }
+  /* Paolo, 2026-11-30: "prioritize email address specially hr, ceo, admin, careers, recruitment, info etc."
+     Company inboxes are ranked in that order; a lower rank is better. */
+  var ROLES = [
+    ["HR", /^(hr|hrd|hrm|hrmd|hrdept|hradmin|humanresources?|humancapital|benefits|compben)/],
+    ["CEO", /^(ceo|president|owner|founder|cofounder|chairman|managingdirector|generalmanager|executive)|^(coo|cfo|md|gm)$/],
+    ["Admin", /^(admin|administration|administrator|office|officemanager|operations)/],
+    ["Careers", /^(careers?|jobs?|hiring|apply|applications?|joinus|workwithus|vacanc)/],
+    ["Recruitment", /^(recruit|talent|people|staffing|manpower)/],
+    ["Info", /^(info|information|contact|hello|hi|inquir|enquir|general|mail|support|customerservice|cs)$|^(info|contact|inquir|enquir)/],
+    ["Sales", /^(sales|marketing|business|partners|accounts?|accounting|finance|billing|purchasing|procurement)|^bd$/]
+  ];
+  var FREE_MAIL = /@(gmail|yahoo|ymail|hotmail|outlook|live|icloud|aol|proton(mail)?)\./i;
+  function emailRole(e) {
+    var local = String(e || "").split("@")[0].replace(/[^a-z0-9]/gi, "").toLowerCase();
+    for (var i = 0; i < ROLES.length; i++) if (ROLES[i][1].test(local)) return { rank: i, label: ROLES[i][0] };
+    return { rank: FREE_MAIL.test(e) ? ROLES.length + 1 : ROLES.length, label: "" };
+  }
+  var TOP_RANK = 5; // HR, CEO, Admin, Careers, Recruitment, Info are the inboxes Paolo asked for
+  function rankEmails(list) {
+    return list.map(function (e, i) { return { e: e, r: emailRole(e).rank, i: i }; })
+      .sort(function (a, b) { return a.r - b.r || a.i - b.i; }).map(function (x) { return x.e; });
+  }
+  function bestEmail(list) { return rankEmails(list)[0] || ""; }
+  function mergeEmails(b, list) { b.emails = rankEmails((b.emails || (b.email ? [b.email] : [])).concat(list).filter(function (e, i, a) { return a.indexOf(e) === i; })).slice(0, 6); b.email = b.emails[0] || ""; }
+  function bestRank(b) { return b.email ? emailRole(b.email).rank : 99; }
   var GENERIC = /^(home|contact( us)?|about( us)?|welcome|index|official (website|site)|services|page \d+)$/i;
   function nameFrom(title, url, src) {
     var t = String(title || "").replace(/\s*[|·–-]\s*(LinkedIn|Facebook)\s*$/i, "").replace(/\s*\(@[^)]*\)\s*$/, "").trim();
@@ -9731,7 +9769,7 @@ body.z1-locked .wrap{visibility:hidden}
   function haveIds() { var have = {}; S.data.found.forEach(function (b) { have[b.id] = 1; }); return have; }
   function addResult(b, seen, have) {
     if (!b.id || seen[b.id]) return; seen[b.id] = 1; b.saved = !!have[b.id];
-    F.res.push(b); if (!b.saved && (b.phone || b.email || b.src !== "maps")) F.pick[b.id] = true;
+    F.res.push(b); if (!b.saved && (b.email || b.phone)) F.pick[b.id] = true;
   }
 
   function searchMaps(next) {
@@ -9756,7 +9794,8 @@ body.z1-locked .wrap{visibility:hidden}
   }
   function searchWeb() {
     var q = F.q + " " + F.city;
-    var query = F.src === "fb" ? q + " site:facebook.com" : F.src === "li" ? q + " Philippines site:linkedin.com/company" : q + " Philippines contact us -site:facebook.com -site:linkedin.com -site:jobstreet.com.ph -site:indeed.com";
+    // ask for pages that show an email, so more rows come back with hr@, info@ and the like already filled in
+    var query = F.src === "fb" ? q + " email site:facebook.com" : F.src === "li" ? q + " Philippines site:linkedin.com/company" : q + ' Philippines contact us email "@" -site:facebook.com -site:linkedin.com -site:jobstreet.com.ph -site:indeed.com';
     return callFirecrawl("firecrawl_search", { query: query, limit: 20, sources: ["web"], location: "Philippines", domainTools: false, objective: "Find Philippine businesses to offer group HMO plans to" }).then(function (p) {
       F.last = p;
       if (p.success === false) throw { message: p.error || "The search failed." };
@@ -9769,7 +9808,8 @@ body.z1-locked .wrap{visibility:hidden}
         var url = canon(x && x.url, F.src); if (!url) return;
         var text = String(x.description || "").replace(/[#*_>\[\]]/g, " ").replace(/\s+/g, " ").trim();
         var b = { id: F.src + ":" + site(url).toLowerCase(), src: F.src, name: nameFrom(x.title, url, F.src), kind: F.q, addr: text.slice(0, 140), city: F.city,
-          phone: phoneIn(text), email: bestEmail(emailsIn(text)), website: F.src === "web" ? url : "", rating: 0, reviews: 0 };
+          phone: phoneIn(text), email: "", website: F.src === "web" ? url : "", rating: 0, reviews: 0 };
+        mergeEmails(b, emailsIn(String(x.title || "") + " " + String(x.description || "")));
         if (F.src === "fb") b.fb = url; if (F.src === "li") b.li = url;
         addResult(b, seen, have);
       });
@@ -9783,7 +9823,7 @@ body.z1-locked .wrap{visibility:hidden}
   function search(next) {
     if (F.busy) return;
     if (!F.q || !F.city) { F.err = "Type a business type and a city."; render(); return; }
-    F.busy = true; F.err = ""; F.msg = ""; if (!next) { F.res = []; F.pick = {}; F.cursor = null; F.more = false; } render();
+    F.busy = true; F.err = ""; F.msg = ""; F.bulk = null; if (!next) { F.res = []; F.pick = {}; F.cursor = null; F.more = false; } render();
     F.odd = ""; F.last = null;
     (F.src === "maps" ? searchMaps(next) : searchWeb()).then(function () {
       if (!F.res.length) F.err = "Nothing found. Try another business type or city. Details for Claude: " + (F.odd || shape(F.last));
@@ -9797,9 +9837,11 @@ body.z1-locked .wrap{visibility:hidden}
     });
   }
   function checkSite(b) {
-    var base = b.website; if (!base || F.checking[b.id]) return;
+    var base = b.website; if (!base || F.checking[b.id]) return Promise.resolve();
     F.checking[b.id] = true; b.checkMsg = ""; render();
-    var found = [], hiring = "";
+    var found = [], hiring = "", host = site(base).split("/")[0];
+    function same(u) { return u && site(u).split("/")[0] === host; }
+    function haveTop() { var e = bestEmail(found.concat(b.emails || [])); return !!e && emailRole(e).rank <= TOP_RANK; }
     function read(md) {
       found = found.concat(emailsIn(md));
       if (!b.phone) b.phone = phoneIn(md);
@@ -9808,15 +9850,50 @@ body.z1-locked .wrap{visibility:hidden}
       if (!b.li) { var l = /https?:\/\/([a-z]+\.)?linkedin\.com\/company\/[A-Za-z0-9\-_%]+/i.exec(md); if (l) b.li = canon(l[0], "li"); }
       var c = /\]\((https?:\/\/[^)\s]*contact[^)\s]*)\)/i.exec(md); return c ? c[1] : "";
     }
-    scrape(base).then(function (md) {
+    return scrape(base).then(function (md) {
       var contact = read(md);
-      if (!found.length && contact && site(contact).split("/")[0] === site(base).split("/")[0]) return scrape(contact).then(read);
+      // no hr@, ceo@, admin@, careers@, recruitment@ or info@ on the home page: read the contact page, then the careers page
+      return (!haveTop() && same(contact) ? scrape(contact).then(read) : Promise.resolve()).then(function () {
+        if (!haveTop() && same(hiring) && hiring !== contact) return scrape(hiring).then(read);
+      });
     }).then(function () {
-      b.email = bestEmail(found) || b.email || ""; if (hiring) b.hiring = hiring;
-      b.checkMsg = b.email ? "" : "No email on the website.";
+      mergeEmails(b, found); if (hiring) b.hiring = hiring; b.checked = true;
+      b.checkMsg = b.email ? (bestRank(b) <= TOP_RANK ? "" : "No HR, admin or info email on the website.") : "No email on the website.";
       if (b.email || b.phone) F.pick[b.id] = !b.saved;
     }).catch(function (e) { b.checkMsg = errText(e).replace("search", "check websites"); })
       .then(function () { delete F.checking[b.id]; render(); });
+  }
+
+  // Paolo wants the emails first: check every website in the results that has no company inbox yet, one at a time.
+  function needsCheck(b) { return b.website && !b.checked && bestRank(b) > TOP_RANK; }
+  function checkAll() {
+    if (F.bulk) return;
+    var list = F.res.filter(needsCheck); if (!list.length) return;
+    var run = F.bulk = { done: 0, total: list.length }; render();
+    list.reduce(function (p, b) {
+      return p.then(function () { if (F.bulk !== run) return; return checkSite(b).then(function () { run.done++; render(); }); });
+    }, Promise.resolve()).then(function () {
+      if (F.bulk !== run) return;
+      var got = list.filter(function (b) { return bestRank(b) <= TOP_RANK; }).length;
+      F.bulk = null; F.msg = "Checked " + list.length + (list.length === 1 ? " website" : " websites") + ": " + got + " with an HR, CEO, admin, careers, recruitment or info email."; render();
+    });
+  }
+  // emails first: HR, CEO, admin, careers, recruitment, info, then other emails, then websites to check, then the rest
+  function sorted() {
+    var rows = F.res.map(function (b, i) { return { b: b, i: i }; });
+    rows.sort(function (x, y) {
+      var a = x.b, b = y.b;
+      return bestRank(a) - bestRank(b) || (b.website && !b.checked ? 1 : 0) - (a.website && !a.checked ? 1 : 0) || score(b) - score(a) || x.i - y.i;
+    });
+    return rows.map(function (r) { return r.b; }).filter(function (b) { return !F.onlyEmail || b.email; });
+  }
+  function emailCell(b) {
+    if (!b.emails || !b.emails.length) return "";
+    return b.emails.slice(0, 3).map(function (e, i) {
+      var r = emailRole(e), top = r.rank <= TOP_RANK;
+      return '<div style="white-space:nowrap' + (i ? ';margin-top:2px' : '') + '">' + (r.label ? '<span class="tag" style="margin-right:4px' + (top ? ';background:var(--gold-soft,#FBF3E2);color:#7a5a12' : '') + '">' + esc(r.label) + '</span>' : '') +
+        '<a href="mailto:' + esc(e) + '"' + (i ? ' class="muted small"' : ' style="font-weight:' + (top ? 700 : 400) + '"') + '>' + esc(e) + '</a></div>';
+    }).join("") + (b.emails.length > 3 ? '<div class="muted small">+' + (b.emails.length - 3) + ' more</div>' : "");
   }
 
   function addPicked() {
@@ -9835,7 +9912,7 @@ body.z1-locked .wrap{visibility:hidden}
       }
       return list.reduce(function (p, b) {
         return p.then(function () {
-          var body = { firstName: b.name, companyName: b.name, source: "Zero1Office leads finder", tags: ["lead-finder", SRC_TAG[b.src || "maps"]], country: "PH" };
+          var body = { firstName: b.name, companyName: b.name, source: "Zero1Office leads finder", tags: ["lead-finder", SRC_TAG[b.src || "maps"]].concat(roleOf(b) ? ["email-" + roleOf(b).toLowerCase()] : []), country: "PH" };
           var web = b.website || b.fb || b.li;
           if (b.phone) body.phone = b.phone; if (b.email) body.email = b.email; if (web) body.website = web;
           if (b.src === "maps" && b.addr) body.address1 = b.addr; if (b.city) body.city = b.city;
@@ -9863,21 +9940,26 @@ body.z1-locked .wrap{visibility:hidden}
       (F.err ? '<p class="small" role="alert" style="color:var(--bad,#c0392b);margin:0">' + esc(F.err) + '</p>' : "") +
       (F.msg ? '<p class="small" role="status" style="margin:0"><b>' + esc(F.msg) + '</b></p>' : "");
     if (F.res.length) {
+      var rows = sorted(), withTop = F.res.filter(function (b) { return bestRank(b) <= TOP_RANK; }).length, toCheck = F.res.filter(needsCheck).length;
+      h += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><span class="small"><b>' + withTop + ' of ' + F.res.length + '</b> have an HR, CEO, admin, careers, recruitment or info email. They are listed first.</span>' +
+        (toCheck ? '<button class="btn sm gold" data-lf="checkall"' + (F.bulk ? " disabled" : "") + ' title="Reads each website for an email, 1 to 3 Firecrawl credits each">' +
+          (F.bulk ? "Finding emails… " + F.bulk.done + " of " + F.bulk.total : "Find emails on " + toCheck + (toCheck === 1 ? " website" : " websites") + " (about " + toCheck * 2 + " credits)") + '</button>' : "") +
+        '<label class="small" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" data-lfonly' + (F.onlyEmail ? " checked" : "") + '> Only with email</label></div>';
       h += '<div class="tblwrap" style="max-height:460px;overflow:auto"><table class="t" style="min-width:780px"><tr><th></th><th>Business</th><th>Phone</th><th>Email</th><th>Links</th><th class="r">Rating</th><th class="r">Score</th></tr>' +
-        F.res.map(function (b) {
+        rows.map(function (b) {
           var links = [];
           if (b.website) links.push(link(b.website, site(b.website).split("/")[0]));
           if (b.fb) links.push(link(b.fb, "Facebook")); if (b.li) links.push(link(b.li, "LinkedIn")); if (b.hiring) links.push(link(b.hiring, "Hiring page"));
-          var chk = b.website && !b.email ? (F.checking[b.id] ? '<span class="muted small">Checking…</span>' : '<button class="btn sm" data-lfcheck="' + esc(b.id) + '" title="Reads their website for an email (1 to 2 credits)">Check website</button>') : "";
+          var chk = needsCheck(b) ? (F.checking[b.id] ? '<span class="muted small">Checking…</span>' : '<button class="btn sm" data-lfcheck="' + esc(b.id) + '" title="Reads their website for an HR, admin or info email (1 to 3 credits)">' + (b.email ? "Find HR email" : "Check website") + '</button>') : "";
           return '<tr><td>' + (b.saved ? '<span class="muted small">Added</span>' : '<input type="checkbox" data-lfpick="' + esc(b.id) + '" aria-label="Keep ' + esc(b.name) + '"' + (F.pick[b.id] ? " checked" : "") + ">") + '</td>' +
             '<td><b>' + esc(b.name) + '</b><div class="muted small">' + esc(b.kind ? b.kind + " · " : "") + esc(b.addr) + '</div></td><td class="num">' + (esc(b.phone) || '<span class="muted">none</span>') + '</td>' +
-            '<td>' + (b.email ? esc(b.email) : chk || '<span class="muted">none</span>') + (b.checkMsg ? '<div class="muted small">' + esc(b.checkMsg) + '</div>' : "") + '</td>' +
+            '<td>' + (emailCell(b) + (b.email && chk ? '<div style="margin-top:4px">' + chk + '</div>' : "") || chk || '<span class="muted">none</span>') + (b.checkMsg ? '<div class="muted small">' + esc(b.checkMsg) + '</div>' : "") + '</td>' +
             '<td>' + (links.length ? links.join("<br>") : '<span class="muted">none</span>') + '</td>' +
             '<td class="r num">' + (b.rating ? b.rating.toFixed(1) + " (" + b.reviews + ")" : "—") + '</td><td class="r">' + (typeof gbadge === "function" ? gbadge(score(b)) : score(b)) + '</td></tr>';
         }).join("") + '</table></div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn gold" data-lf="add"' + (picked && !F.adding ? "" : " disabled") + '>' + (F.adding ? "Adding…" : "Add " + picked + (window.Z1Host ? " to Leads" : " to GoHighLevel")) + '</button>' +
         (F.more ? '<button class="btn" data-lf="more"' + (F.busy ? " disabled" : "") + '>Search 20 more (10 credits)</button>' : "") +
-        '<span class="muted small">Check website finds an email and a hiring page, and raises the score.</span></div>';
+        '<span class="muted small">Businesses with an HR, CEO, admin, careers, recruitment or info email score higher.</span></div>';
     }
     return h + "</div>";
   }
@@ -9895,7 +9977,9 @@ body.z1-locked .wrap{visibility:hidden}
     search(false);
   });
   document.addEventListener("change", function (ev) {
-    var c = ev.target; if (!c || !c.getAttribute || !c.hasAttribute("data-lfpick")) return;
+    var c = ev.target; if (!c || !c.getAttribute) return;
+    if (c.hasAttribute("data-lfonly")) { F.onlyEmail = c.checked; render(); return; }
+    if (!c.hasAttribute("data-lfpick")) return;
     F.pick[c.getAttribute("data-lfpick")] = c.checked; render();
   });
   document.addEventListener("click", function (ev) {
@@ -9905,10 +9989,10 @@ body.z1-locked .wrap{visibility:hidden}
       if (F.busy || F.src === t.getAttribute("data-lfsrc")) return;
       var q = document.getElementById("lf-q"), c = document.getElementById("lf-city");
       if (q) F.q = q.value.trim(); if (c) F.city = c.value.trim();
-      F.src = t.getAttribute("data-lfsrc"); F.res = []; F.pick = {}; F.err = ""; F.msg = ""; F.more = false; F.cursor = null; render(); return;
+      F.src = t.getAttribute("data-lfsrc"); F.bulk = null; F.res = []; F.pick = {}; F.err = ""; F.msg = ""; F.more = false; F.cursor = null; render(); return;
     }
     if (t.hasAttribute("data-lfcheck")) { var id = t.getAttribute("data-lfcheck"); checkSite(F.res.filter(function (b) { return b.id === id; })[0] || {}); return; }
-    if (t.getAttribute("data-lf") === "more") search(true); else addPicked();
+    if (t.getAttribute("data-lf") === "more") search(true); else if (t.getAttribute("data-lf") === "checkall") checkAll(); else addPicked();
   });
   if (S.view === "finder") render();
 })();
@@ -11811,8 +11895,8 @@ body.z1-locked .wrap{visibility:hidden}
     if (tk.el) return tk.el;
     var el = document.createElement("div"); el.className = "z1k-talk"; el.hidden = true; el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
     el.innerHTML = '<div class="z1k-tface" data-z1k="talkopen" title="Ask Kara"><span class="z1k-ring"></span><span class="z1k-ring r2"></span><span class="z1k-tav"></span>' +
-      '<span class="z1k-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>' +
-      '<div class="z1k-tcap"><b>Kara</b><span class="z1k-ttext"></span></div><button class="z1k-tx" data-z1k="talkx" aria-label="Hide Kara">✕</button>';
+      '<span class="z1k-tname" aria-hidden="true">Kara</span><span class="z1k-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>' +
+      '<div class="z1k-tcap"><b>Kara</b><span class="z1k-ttext"></span></div><button class="z1k-tx" data-z1k="talkx" aria-label="Stop Kara talking">✕</button>';
     document.body.appendChild(el);
     el.addEventListener("mouseenter", function () { tk.hover = true; });
     el.addEventListener("mouseleave", function () { tk.hover = false; schedHide(); });
@@ -11857,9 +11941,9 @@ body.z1-locked .wrap{visibility:hidden}
       return;
     }
     var el = talker(), k = kara(), box = el.querySelector(".z1k-tav"), cap = el.querySelector(".z1k-ttext");
-    box.innerHTML = k ? av(k, 64) : ""; if (el.hidden) place(el);
+    box.innerHTML = k ? av(k, 64) : ""; mouth(box); if (el.hidden) place(el);
     clearInterval(tk.timer); clearTimeout(tk.hide);
-    el.hidden = false; el.classList.add("talking"); tk.voice = !!voice; tk.typing = true;
+    el.hidden = false; el.classList.add("talking", "said"); tk.voice = !!voice; tk.typing = true;
     var reduce = false; try { reduce = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (err) { /* optional */ }
     if (reduce) { cap.textContent = t; tk.typing = false; if (!voice) talkDone(); return; }
     var i = 0; cap.textContent = "";
@@ -11869,11 +11953,25 @@ body.z1-locked .wrap{visibility:hidden}
       if (i >= t.length) { clearInterval(tk.timer); tk.typing = false; if (!tk.voice) talkDone(); }
     }, 33);
   }
+  // A mouth drawn over her lips that opens and closes while she talks (Paolo, 2026-11-30). Only on a picture
+  // avatar, where the lips sit at about the middle of the face; hidden while she is quiet.
+  function mouth(box) { var a = box && box.querySelector(".av"); if (a && a.querySelector("img") && !a.querySelector(".z1k-mouth")) { var m = document.createElement("i"); m.className = "z1k-mouth"; m.setAttribute("aria-hidden", "true"); a.appendChild(m); } }
+  function avMouth(html) { return /<img/.test(html) ? html.replace(/<\/span>$/, '<i class="z1k-mouth" aria-hidden="true"></i></span>') : html; }
   function beat() { var el = tk.el; if (!el) return; el.classList.remove("beat"); void el.offsetWidth; el.classList.add("beat"); }
   function barDone() { clearTimeout(tk.bar); scrim.classList.remove("z1k-speaking"); }
   function talkDone() { barDone(); if (!tk.el) return; if (tk.voice && tk.typing) { tk.voice = false; return; } tk.el.classList.remove("talking"); schedHide(); }
-  function schedHide() { clearTimeout(tk.hide); tk.hide = setTimeout(function () { if (tk.hover || !tk.el || tk.el.classList.contains("talking")) return; tk.el.hidden = true; }, 7000); }
-  function talkHide() { clearInterval(tk.timer); clearTimeout(tk.hide); if (tk.el) { tk.el.hidden = true; tk.el.classList.remove("talking"); } }
+  function schedHide() { clearTimeout(tk.hide); tk.hide = setTimeout(function () { if (tk.hover || !tk.el || tk.el.classList.contains("talking")) return; tk.el.classList.remove("said"); dock(); }, 7000); }
+  function talkHide() { clearInterval(tk.timer); clearTimeout(tk.hide); if (tk.el) { tk.el.hidden = true; tk.el.classList.remove("talking", "said"); } }
+  // Always on screen (Paolo, 2026-11-30: "always show floating Kara"): when she isn't talking she waits in her corner
+  // with her name under her face; click to open Ask Kara. Hidden only while the bar is open, before sign-in, or when
+  // "Floating Kara" is switched off.
+  function dock() {
+    var show = pref("float", true) && !K.open && signedIn();
+    if (!show) { if (tk.el && !tk.el.classList.contains("talking")) talkHide(); return; }
+    var el = talker();
+    if (el.hidden) { var k = kara(), box = el.querySelector(".z1k-tav"); box.innerHTML = k ? av(k, 64) : ""; mouth(box); place(el); el.hidden = false; }
+  }
+  setTimeout(dock, 1500); setInterval(dock, 2000);
 
   function hush() { sayGen++; try { if (T) T.stop(); else speechSynthesis.cancel(); } catch (err) { /* optional */ } if (tk.el) { tk.voice = false; talkDone(); } }
 
@@ -11911,7 +12009,14 @@ body.z1-locked .wrap{visibility:hidden}
     ".z1k-tcap{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:8px 11px;font-size:13px;line-height:1.45;box-shadow:0 14px 34px -14px rgb(0 0 0 / .45);margin-bottom:22px;min-width:0}" +
     ".z1k-tcap b{display:block;font:700 11px var(--body);color:var(--brand);letter-spacing:.04em;text-transform:uppercase;margin-bottom:1px}" +
     ".z1k-tx{align-self:flex-start;border:0;background:var(--surface);color:var(--muted);border-radius:50%;width:22px;height:22px;cursor:pointer;box-shadow:0 4px 12px -6px rgb(0 0 0 / .4);font-size:11px;flex:none}" +
-    ".z1k-talk.flip{flex-direction:row-reverse}" +
+    ".z1k-talk.flip{flex-direction:row-reverse}.z1k-talk:not(.said) .z1k-tcap,.z1k-talk:not(.said) .z1k-tx{display:none}" +
+    ".z1k-tname{position:absolute;bottom:-8px;left:50%;translate:-50% 0;font:700 10px var(--body);letter-spacing:.04em;padding:1px 8px;border-radius:999px;background:var(--brand);color:var(--surface);transition:opacity .2s}" +
+    ".z1k-talk.talking .z1k-tname{opacity:0}.z1k-tface:hover{box-shadow:0 0 0 3px var(--gold-soft),0 14px 34px -12px rgb(0 0 0 / .5)}" +
+    ".z1k-mouth{position:absolute;left:50%;top:52.5%;width:13%;height:8%;translate:-50% -50%;border-radius:40% 40% 50% 50%/30% 30% 70% 70%;background:radial-gradient(ellipse at 50% 85%,#e0707a 0 38%,#5b1a22 42%);box-shadow:0 0 0 1px #b86a5e;opacity:0;scale:1 .2;pointer-events:none;transition:opacity .15s}" +
+    ".z1k-talk.talking .z1k-mouth,.z1k-speaking .z1k-hav .z1k-mouth{opacity:1}" +
+    "@media (prefers-reduced-motion:no-preference){.z1k-talk.talking .z1k-mouth,.z1k-speaking .z1k-hav .z1k-mouth{animation:z1kMouth .5s linear infinite}}" +
+    "@keyframes z1kMouth{0%{scale:1 .25}18%{scale:1 .95}34%{scale:.92 .4}52%{scale:1 .8}70%{scale:.95 .3}86%{scale:1 .7}100%{scale:1 .25}}" +
+    "@media (prefers-reduced-motion:reduce){.z1k-talk.talking .z1k-mouth,.z1k-speaking .z1k-hav .z1k-mouth{scale:1 .55}}" +
     ".z1k-hav{display:inline-flex;border-radius:50%;flex:none}.z1k-speaking .z1k-hav{box-shadow:0 0 0 3px var(--gold)}" +
     "@media (prefers-reduced-motion:no-preference){.z1k-speaking .z1k-hav{animation:z1kTalk .45s ease-in-out infinite alternate}}" +
     "@media (prefers-reduced-motion:no-preference){.z1k-talk:not([hidden]){animation:z1kFloat .3s ease-out}@keyframes z1kFloat{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}" +
@@ -11967,7 +12072,7 @@ body.z1-locked .wrap{visibility:hidden}
   function paint() {
     if (!K.open) return;
     var box = document.getElementById("z1k"), i = inp(), keep = i ? i.value : "";
-    var k = kara(), hd = '<div class="z1k-hd">' + (k ? '<span class="z1k-hav">' + av(k, 30) + "</span>" : "") +
+    var k = kara(), hd = '<div class="z1k-hd">' + (k ? '<span class="z1k-hav">' + avMouth(av(k, 30)) + "</span>" : "") +
       '<form data-z1k="form" autocomplete="off"><input class="inp" id="z1kIn" placeholder="Ask Kara… “Brief me”, “Who\'s free?”, “Ask Maya to…”" aria-label="Ask Kara">' +
       (D ? '<button type="button" class="z1k-mic" data-z1k="mic">' + MIC + "</button>" : "") + '<button class="btn pri" type="submit">Go</button></form>' +
       '<button type="button" class="dots" data-z1k="close" aria-label="Close">✕</button></div>';
@@ -12066,8 +12171,8 @@ body.z1-locked .wrap{visibility:hidden}
     else if (a === "do") { if (K.plan) doPlan(K.plan); }
     else if (a === "cancel") { K.plan = null; K.out = { kind: "help", text: "Okay, nothing done." }; paint(); }
     else if (a === "ex") { var i = inp(), t = b.getAttribute("data-v"); if (t) { if (i) { i.value = t; i.focus(); } return; } if (i) i.value = b.textContent; run(b.textContent); }
-    else if (a === "pref") { var k2 = b.getAttribute("data-v"); setPref(k2, b.checked); if (k2 === "speak" && !b.checked) hush(); if (k2 === "float" && !b.checked) talkHide(); }
-    else if (a === "talkx") { hush(); talkHide(); }
+    else if (a === "pref") { var k2 = b.getAttribute("data-v"); setPref(k2, b.checked); if (k2 === "speak" && !b.checked) hush(); if (k2 === "float") { if (b.checked) dock(); else talkHide(); } }
+    else if (a === "talkx") { hush(); clearInterval(tk.timer); if (tk.el) tk.el.classList.remove("talking", "said"); }
     else if (a === "talkopen") { if (!b.__dragged) open(); }
     else if (a === "cardx") hideCard();
     else if (a === "cardgo") { var v2 = b.getAttribute("data-v"); hideCard(); hush(); go(v2); }
