@@ -363,11 +363,50 @@
     });
     return hits.length;
   }
-  function mbSig(d) { return d.kind === "statement" ? "s" + (d.total == null ? "" : d.total) : d.kind.charAt(0); }
-  var MB_ORDER = { statement: 0, receipt: 1, suspension: 2, followup: 2 };
+  /** A Maxicare commission payout (voucher) from Gmail -> a payout in the tracker, with each line of the Supplier's
+      Analysis Sheet tied to the SOA(s) whose Maxicare receipt (AR) number it names, or else to the only paid SOA of
+      that account still waiting for commission. Lines that fit nothing stay listed on the payout for linking by hand.
+      A line is tied once, so unlinking by hand sticks. Returns whether anything changed and whether every line is tied. */
+  function mbDisb(d) {
+    var id = "mxdv_" + d.no, p = payout(id) || B.payouts.filter(function (x) { return String(x.provider).toLowerCase() === "maxicare" && String(x.reference || "") === d.no; })[0], changed = false;
+    var gross = d.gross != null ? d.gross : d.credited, ewt = d.ewt || 0;
+    if (!p) {
+      p = { id: id, provider: "Maxicare", reference: d.no, received_on: mbDay(d.credited_on) || mbDay(d.voucher_on) || mbDay(d.seen) || today(),
+        gross_amount: gross || 0, withholding_amount: ewt, net_amount: d.net != null ? d.net : Math.round(((gross || 0) - ewt) * 100) / 100,
+        receipt_no: null, receipt_issued_on: null, notes: "From Karla's Maxicare Gmail (payment notification).", from_mail: true };
+      B.payouts.push(p); changed = true;
+    }
+    if (!p.gmail_url && d.url) { p.gmail_url = d.url; changed = true; }
+    if (!p.lines && d.lines && d.lines.length) { p.lines = d.lines.map(function (l) { return { ref: l.ref, account: l.account, amount: l.amount, ewt: l.ewt, net: l.net, soa_ids: null }; }); changed = true; }
+    if (p.receipt_no) return { changed: changed, all: true };
+    var lines = p.lines || [];
+    lines.forEach(function (l) {
+      if (l.soa_ids) return;
+      var hits = B.soas.filter(function (x) { return mbMx(x) && !x.disbursement_id && (x.provider_receipt_no === l.ref || x.payment_ref === l.ref); });
+      if (!hits.length && l.account) {
+        var k = mbNorm(l.account).replace(/ /g, "");
+        var mine = B.soas.filter(function (x) { return mbMx(x) && x.paid_on && !x.disbursement_id && x.stage !== "closed" && mbSame(mbNorm(x.account_name).replace(/ /g, ""), k); });
+        if (mine.length === 1) hits = mine;
+      }
+      if (!hits.length) return;
+      var base = hits.reduce(function (t, x) { return t + (x.amount || 0); }, 0), left = l.amount || 0;
+      hits.forEach(function (x, i) {
+        var r = Object.assign({}, x), share = i === hits.length - 1 ? left : Math.round((l.amount || 0) * ((x.amount || 0) / (base || hits.length)) * 100) / 100;
+        if (!base) share = i === hits.length - 1 ? left : Math.round((l.amount || 0) / hits.length * 100) / 100;
+        left = Math.round((left - share) * 100) / 100;
+        r.disbursement_id = p.id; r.commission_amount = share;
+        writeSoa(r);
+        addEvent(r.id, "note", "Maxicare paid commission " + peso(share) + " in voucher " + d.no + " (Gmail)");
+      });
+      l.soa_ids = hits.map(function (x) { return x.id; }); changed = true;
+    });
+    return { changed: changed, all: lines.every(function (l) { return l.soa_ids; }) };
+  }
+  function mbSig(d) { return d.kind === "statement" ? "s" + (d.total == null ? "" : d.total) : d.kind === "disbursement" ? "d" + (d.gross == null ? "" : d.gross) : d.kind.charAt(0); }
+  var MB_ORDER = { statement: 0, receipt: 1, suspension: 2, followup: 2, disbursement: 3 };
   function mbApply() {
     if (!me || !can("billing.create") || !MB.docs.length) return;
-    var done = B.mailDone = B.mailDone || {}, n = { st: 0, rc: 0, nt: 0 }, un = [];
+    var done = B.mailDone = B.mailDone || {}, n = { st: 0, rc: 0, nt: 0, dv: 0 }, un = [];
     var docs = MB.docs.filter(function (d) { return d && d.id && MB_ORDER[d.kind] != null; }).sort(function (a, b) {
       return MB_ORDER[a.kind] - MB_ORDER[b.kind] || String(a.statement_on || a.paid_on || a.seen || "").localeCompare(String(b.statement_on || b.paid_on || b.seen || ""));
     });
@@ -376,12 +415,13 @@
       try {
         if (d.kind === "statement") { if (d.no && mbStatement(d)) { done[d.id] = mbSig(d); n.st++; } }
         else if (d.kind === "receipt") { if (mbReceipt(d)) { done[d.id] = mbSig(d); n.rc++; } else un.push(d); }
+        else if (d.kind === "disbursement") { if (d.no) { var dv = mbDisb(d); if (dv.all) done[d.id] = mbSig(d); if (dv.changed) n.dv++; } }
         else if (mbNotice(d)) { done[d.id] = mbSig(d); n.nt++; }
       } catch (err) { try { console.warn("billing email", d.id, err && err.message); } catch (x) { /* quiet */ } }
     });
     MB.unmatched = un.sort(function (a, b) { return String(b.paid_on || b.seen || "").localeCompare(String(a.paid_on || a.seen || "")); });
-    if (n.st + n.rc + n.nt) {
-      var parts = []; if (n.st) parts.push(plural(n.st, "statement")); if (n.rc) parts.push(plural(n.rc, "receipt")); if (n.nt) parts.push(plural(n.nt, "notice"));
+    if (n.st + n.rc + n.nt + n.dv) {
+      var parts = []; if (n.st) parts.push(plural(n.st, "statement")); if (n.rc) parts.push(plural(n.rc, "receipt")); if (n.nt) parts.push(plural(n.nt, "notice")); if (n.dv) parts.push(plural(n.dv, "commission payout"));
       commit("From Gmail: " + parts.join(", "));
     } else if (S.view === "billing") render();
     if (Z.modal && Z.modal.kind === "mbrcpt") drawModal();
@@ -419,7 +459,12 @@
       tile("Billed, last 30 days", peso(sum(billed, function (s) { return s.amount; })), plural(billed.length, "statement")) +
       tile("Collected, last 30 days", peso(sum(paid, function (s) { return s.paid_amount; })), plural(paid.length, "SOA") + " paid") +
       tile("2307 to collect", peso(sum(tax, function (s) { return s.cwt_amount; })), plural(tax.length, "paid SOA") + " missing it") +
-      tile("Suspension notices", String(Object.keys(susp).length), "accounts with unpaid SOAs") + '</div></div>';
+      tile("Suspension notices", String(Object.keys(susp).length), "accounts with unpaid SOAs") +
+      (function () {
+        var mp = B.payouts.filter(function (d) { return String(d.provider).toLowerCase() === "maxicare" && d.received_on >= from; });
+        var due = B.payouts.filter(function (d) { return d.from_mail && !d.receipt_no; }).length;
+        return tile("Commission received, last 30 days", peso(sum(mp, function (d) { return d.net_amount; })), plural(mp.length, "payout") + (due ? " · " + due + " need Karla's receipt" : ""));
+      })() + '</div></div>';
     return h;
   }
   function mbCands(d) {
@@ -672,7 +717,13 @@
         : '<p class="small muted">Only Karla (or someone with approval rights) records her receipt.</p>';
     return '<div class="modal z1-wide" role="dialog" aria-modal="true" aria-label="Payout">' + head(e(d.provider) + " payout " + e(d.reference || "")) +
       '<div class="mbd"><div class="z1-kv">' + kv("Received", fmtDate(d.received_on)) + kv("Gross commission", peso(d.gross_amount)) + kv("Withholding tax", peso(d.withholding_amount)) + kv("Net received", peso(d.net_amount)) + '</div>' +
-      (d.notes ? '<p class="small"><b>Notes:</b> ' + e(d.notes) + '</p>' : "") +
+      (d.notes ? '<p class="small"><b>Notes:</b> ' + e(d.notes) + (d.gmail_url ? ' · <a href="' + e(d.gmail_url) + '" target="_blank" rel="noopener">Email</a>' : "") + '</p>' : "") +
+      (d.lines && d.lines.length ? '<div class="z1-box"><div class="z1-sect">What Maxicare says this pays (analysis sheet)</div><table class="t"><thead><tr><th>Receipt / ref.</th><th>Account</th><th class="r">Commission</th><th class="r">Tax</th><th class="r">Net</th><th>SOA</th></tr></thead><tbody>' +
+        d.lines.map(function (l) {
+          var ss = (l.soa_ids || []).map(soa).filter(Boolean);
+          return '<tr><td>' + e(l.ref) + '</td><td>' + e(l.account || "—") + '</td><td class="r num">' + peso(l.amount) + '</td><td class="r num">' + peso(l.ewt) + '</td><td class="r num">' + peso(l.net) + '</td><td>' +
+            (ss.length ? ss.map(function (x) { return e(x.soa_no); }).join(", ") : '<span class="s s-need">Not linked</span>') + '</td></tr>';
+        }).join("") + '</tbody></table></div>' : "") +
       '<div class="z1-box"><div class="z1-sect">SOAs covered (' + linked.length + ')' + (linked.length ? ' · ' + peso(tot) + ' of ' + peso(d.gross_amount) + ' gross matched' : "") + '</div>' +
       (linked.length ? '<table class="t"><tbody>' + linked.map(function (s) {
         return '<tr><td><button class="prown" data-z1="opensoa" data-id="' + s.id + '">' + e(s.soa_no) + '</button></td><td>' + e(s.account_name) + '</td><td class="r num">' + peso(s.commission_amount) + '</td><td class="r">' +

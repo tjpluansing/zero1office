@@ -10,6 +10,9 @@
 // Breakdowns ("Attachment for Billing Statement", an Excel member list) are counted only, for Client stats: billing
 // mode, how many members (lives), principals and dependents, and members per plan. No member names, birthdays or IDs
 // are kept (Paolo, 2026-11-30: "Make sure Client Stats is always updated").
+// Commission payouts ("MAXICARE PAYMENT NOTIFICATION", with the Supplier's Analysis Sheet PDF) keep the voucher number,
+// dates, amounts and, per line, the Maxicare receipt (AR) number and account it pays commission on (Paolo, 2026-11-30:
+// "Check disbursement for commission"). Not kept: the payee or bank account digits.
 // Deploy: Supabase > Edge Functions > Deploy a new function > name "z1-mail" > paste this file.
 // Secrets: add MAIL_SYNC_KEY (any long random text; the same text goes in Code.gs). Turn off "Verify JWT".
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
@@ -122,8 +125,37 @@ function parseBreakdown(rows: unknown[][], subject: string) {
   const acct = subjectAccount(sub);
   return { kind: "breakdown", no, account_no: acct.no, account: acct.name, mode, period, lives, principals, dependents, plans };
 }
-function classify(subject: string): "statement" | "receipt" | "notice" | "breakdown" | null {
+/** Maxicare commission payouts ("MAXICARE PAYMENT NOTIFICATION <voucher>"): the email says what was credited and when,
+ * and the attached Supplier's Analysis Sheet lists each payment the commission is for. Each line's reference is the
+ * Maxicare receipt (AR) number of the client's payment, so the app can tie the commission to that SOA. The payee
+ * (Karla) and her bank account digits are not kept. */
+function parseDisbursement(body: string, subject: string, sasText: string) {
+  const b = flat(body), t = flat(sasText);
+  const no = pick(flat(subject), /PAYMENT NOTIFICATION\s*(\d{6,})/i) || pick(t, /\b(\d{10})\b/) || "";
+  if (!no) return null;
+  const mdy = (v: string | null) => { const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(v || ""); return m ? m[3] + "-" + m[1] + "-" + m[2] : null; };
+  const N = "(-?[\\d,]+\\.\\d{2})", lines: { ref: string; account: string; amount: number | null; vat: number | null; ewt: number | null; net: number | null }[] = [];
+  const re = new RegExp("\\b([A-Z]{1,3}\\d{5,})\\s+(.+?)\\s+" + N + "\\s+" + N + "\\s+" + N + "\\s+" + N + "(?=\\s|$)", "g");
+  const part = t.replace(/^.*?Net Amount\s*/i, "");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(part)) && lines.length < 60) {
+    const account = m[2].replace(/^[\d\s\/-]+/, "").replace(/^-+/, "").trim().slice(0, 120);
+    lines.push({ ref: m[1].toUpperCase(), account, amount: money(m[3]), vat: money(m[4]), ewt: money(m[5]), net: money(m[6]) });
+  }
+  const sum = (k: "amount" | "vat" | "ewt" | "net") => Math.round(lines.reduce((x, l) => x + (l[k] || 0), 0) * 100) / 100;
+  const credited = money(pick(b, /total amount of\s*(?:Php|PHP|P)\s*([\d,]+\.\d{2})/i));
+  if (!lines.length && credited == null) return null;
+  return {
+    kind: "disbursement", no,
+    voucher_on: mdy(pick(t, /Analysis Sheet\s+(\d{2}\/\d{2}\/\d{4})/i) || pick(t, /Voucher Date:?\s*(\d{2}\/\d{2}\/\d{4})/i)),
+    credited_on: mdy(pick(b, /credited to your .*? on\s+(\d{2}\/\d{2}\/\d{4})/i)),
+    credited, gross: lines.length ? sum("amount") : null, vat: lines.length ? sum("vat") : null, ewt: lines.length ? sum("ewt") : null,
+    net: lines.length ? sum("net") : credited, lines,
+  };
+}
+function classify(subject: string): "statement" | "receipt" | "notice" | "breakdown" | "disbursement" | null {
   const s = flat(subject);
+  if (/PAYMENT NOTIFICATION\s*\d{6,}/i.test(s)) return "disbursement";
   if (/Maxicare Receipt\s*\(AR\d+/i.test(s)) return "receipt";
   if (/SUSPENSION NOTICE|Pending SOA/i.test(s)) return "notice";
   if (/Attachment for Billing Statement/i.test(s) && /BS\d{6,}/i.test(s)) return "breakdown";
@@ -180,8 +212,9 @@ Deno.serve(async (req) => {
       else if (kind === "receipt") doc = parseReceipt(String(it.body ?? "").slice(0, 4000), subject, await pdfText(String(it.pdf ?? "")));
       else if (kind === "notice") doc = parseNotice(subject);
       else if (kind === "breakdown") doc = parseBreakdown(await sheetRows(String(it.xlsx ?? "")), subject);
+      else if (kind === "disbursement") doc = parseDisbursement(String(it.body ?? "").slice(0, 4000), subject, await pdfText(String(it.pdf ?? "")));
       if (!doc) continue;
-      const id = kind === "notice" ? "n_" + String(it.id ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 40) : (kind === "statement" ? "bs_" : kind === "breakdown" ? "bd_" : "ar_") + doc.no;
+      const id = kind === "notice" ? "n_" + String(it.id ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 40) : (kind === "statement" ? "bs_" : kind === "breakdown" ? "bd_" : kind === "disbursement" ? "dv_" : "ar_") + doc.no;
       if (id === "n_") continue;
       if (desk && (kind === "statement" || kind === "breakdown")) doc.desk = desk;
       // a statement read from a PDF wins over a forwarded copy without one
@@ -199,7 +232,7 @@ Deno.serve(async (req) => {
   const byPath = new Map<string, { path: string; data: Record<string, unknown> }>();
   for (const r of rows) {
     const had = byPath.get(r.path);
-    if (!had || (had.data.total == null && had.data.amount == null && (r.data.total != null || r.data.amount != null)) || (r.data.lives as number) > ((had.data.lives as number) || 0)) byPath.set(r.path, r);
+    if (!had || (had.data.total == null && had.data.amount == null && had.data.gross == null && (r.data.total != null || r.data.amount != null || r.data.gross != null)) || (r.data.lives as number) > ((had.data.lives as number) || 0)) byPath.set(r.path, r);
   }
   rows.length = 0; byPath.forEach((r) => rows.push(r));
   if (rows.length) {

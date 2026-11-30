@@ -60,6 +60,31 @@ const { chromium } = require('playwright');
   txt = await view();
   ok(!/Maxicare follow-up/.test(txt) && !/Match 1 receipt/.test(txt), 'paid SOA drops the follow-up flag; nothing left to match');
 
+  // a commission payout: lines tie to SOAs by the Maxicare receipt number, else by the only paid SOA of that account
+  const dv = { kind: 'disbursement', id: 'dv_2004000001', no: '2004000001', voucher_on: '2026-11-26', credited_on: '2026-11-28', credited: 1520, gross: 1600, vat: 0, ewt: 80, net: 1520,
+    lines: [{ ref: 'AR9000000500', account: 'SAMPLE SOURCE PH OPC', amount: 900, vat: 0, ewt: 45, net: 855 }, { ref: 'MH400001', account: 'EXAMPLE TRADING INCORPORATED', amount: 200, vat: 0, ewt: 10, net: 190 }, { ref: 'AR9999999999', account: 'NOBODY HERE CORP', amount: 500, vat: 0, ewt: 25, net: 475 }],
+    url: 'https://mail.google.com/mail/?#all/dv1', seen: '2026-11-28T02:00:00.000Z', provider: 'Maxicare', v: 1 };
+  await p.evaluate((d) => window.__fakeRemote('mailbill/dv_2004000001', d), dv);
+  await p.waitForTimeout(2000);
+  const s1c = await soa('BS9000000001'), s3c = await soa('BS9000000003');
+  const po = await p.evaluate(() => JSON.parse(localStorage.getItem('zero1office-billing:v1')).payouts.filter(d => d.reference === '2004000001'));
+  ok(po.length === 1 && po[0].id === 'mxdv_2004000001' && po[0].gross_amount === 1600 && po[0].withholding_amount === 80 && po[0].net_amount === 1520 && po[0].received_on === '2026-11-28', 'payout recorded from the payment notification: ' + JSON.stringify(po[0] && { g: po[0].gross_amount, n: po[0].net_amount, r: po[0].received_on }));
+  ok(s1c.disbursement_id === 'mxdv_2004000001' && s1c.commission_amount === 900 && s1c.stage === 'receipt_due', 'commission tied to BS…001 by its AR number; Karla\'s receipt now due: ' + s1c.stage);
+  ok(s3c.disbursement_id === 'mxdv_2004000001' && s3c.commission_amount === 200, 'commission tied to Example Trading by account name');
+  txt = await view();
+  ok(/Commission received, last 30 days/i.test(txt) && /1 need Karla's receipt/i.test(txt), 'commission tile shows the payout and the receipt Karla owes');
+  await p.evaluate(() => { document.querySelector('[data-z1="tab"][data-v="payouts"]').click(); });
+  await p.waitForTimeout(300);
+  await p.evaluate(() => { const r = document.querySelector('[data-z1="openpayout"][data-id="mxdv_2004000001"]'); if (r) r.click(); });
+  await p.waitForTimeout(300);
+  const modal = await p.evaluate(() => (document.getElementById('z1Scrim') || {}).innerText || '');
+  ok(/analysis sheet/i.test(modal) && /NOBODY HERE CORP/.test(modal) && /Not linked/.test(modal) && /BS9000000001/.test(modal), 'payout shows the analysis-sheet lines and the one left to link');
+  await p.evaluate(() => { const c = document.querySelector('[data-z1="close"]'); if (c) c.click(); });
+  await p.evaluate((d) => window.__fakeRemote('mailbill/dv_2004000001', Object.assign({}, d, { seen: '2026-11-29T02:00:00.000Z' })), dv);
+  await p.waitForTimeout(2000);
+  const B0 = await p.evaluate(() => JSON.parse(localStorage.getItem('zero1office-billing:v1')));
+  ok(B0.payouts.filter(d => d.reference === '2004000001').length === 1 && B0.events.filter(e => /voucher 2004000001/.test(e.body)).length === 2, 'the same payout email again adds nothing');
+
   // an edit stays when the same statement comes again with another amount
   await p.evaluate(() => { const B = JSON.parse(localStorage.getItem('zero1office-billing:v1')); B.soas.find(s => s.soa_no === 'BS9000000002').amount = 4800; localStorage.setItem('zero1office-billing:v1', JSON.stringify(B)); });
   await p.waitForTimeout(1600); await p.reload(); await ready(); await p.waitForTimeout(2500);
