@@ -45,7 +45,7 @@ const { chromium } = require('playwright');
   let txt = await view();
   ok(/Maxicare billing emails/.test(txt) && /Suspension notice/.test(txt) && /Maxicare follow-up/.test(txt), 'sync bar and flags show');
   ok(!/Find SOAs in Gmail/.test(txt), 'old Gmail button hidden once emails sync');
-  ok(/Billed, last 30 days/i.test(txt) && /2307 to collect/i.test(txt) && /Match 1 receipt/i.test(txt), 'new tiles and one receipt to match');
+  ok(/Billed, last 30 days/i.test(txt) && /Still unpaid by clients/i.test(txt) && /Needs action/.test(txt) && /Match 1 receipt/i.test(txt) && !/2307 to collect/i.test(txt) && /Month by month/i.test(txt), 'money flow, action list (only what has something) and one receipt to match');
 
   // match the receipt by hand
   await p.evaluate(() => document.querySelector('[data-z1="mbrcpt"]').click());

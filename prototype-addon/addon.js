@@ -444,28 +444,72 @@
     }, function () { /* no db */ });
   })();
   function mbSince(days) { return daysAgo(days); }
+  /** The Maxicare money flow from Karla's Gmail, in the order it happens: billed (billing statements), paid by the
+      client (Maxicare receipts), commission paid to Karla (payment notifications), then what is still open. Paolo,
+      2026-11-30: "Adjust data in the dashboard depending on what is in the emails for easier and clear understanding."
+      The period chips change every number; the month chart has one column per month that has emails (up to 12);
+      the action list only shows what has something in it. */
+  var MPER = { "30": ", last 30 days", month: ", this month", year: ", this year" };
   function mailBar() {
-    var mx = B.soas.filter(mbMx), from = mbSince(30), sum = function (a, f) { return a.reduce(function (t, s) { return t + (Number(f(s)) || 0); }, 0); };
+    var per = MPER[Z.mper] ? Z.mper : "30", from = per === "30" ? mbSince(30) : per === "month" ? today().slice(0, 8) + "01" : today().slice(0, 5) + "01-01", lbl = MPER[per];
+    var mx = B.soas.filter(mbMx), sum = function (a, f) { return a.reduce(function (t, s) { return t + (Number(f(s)) || 0); }, 0); };
+    var mxp = B.payouts.filter(function (d) { return String(d.provider).toLowerCase() === "maxicare"; });
     var billed = mx.filter(function (s) { return s.released_on && s.released_on >= from; });
     var paid = mx.filter(function (s) { return s.paid_on && s.paid_on >= from; });
+    var comm = mxp.filter(function (d) { return d.received_on >= from; });
+    var open = mx.filter(function (s) { return !s.paid_on && s.stage !== "closed" && s.amount > 0; }), late = open.filter(function (s) { return flags(s).overdue > 0; });
     var tax = B.soas.filter(function (s) { return flags(s).m2307; });
     var susp = {}; B.soas.forEach(function (s) { if (flags(s).suspended) susp[mbNorm(s.account_name)] = 1; });
+    var due = mxp.filter(function (d) { return !d.receipt_no; }), loose = 0;
+    mxp.forEach(function (d) { (d.lines || []).forEach(function (l) { if (!l.soa_ids && !d.receipt_no) loose++; }); });
     var m = MB.meta || {}, at = m.at ? new Date(m.at) : null, un = MB.unmatched.length;
+    var bAmt = sum(billed, function (s) { return s.amount; }), pAmt = sum(paid, function (s) { return s.paid_amount; });
+    var step = function (n, k, v, h) { return '<div class="tile z1-fstep"><span class="z1-fno" aria-hidden="true">' + n + '</span><span class="k">' + e(k) + '</span><span class="v">' + e(v) + '</span><span class="h">' + e(h) + '</span></div>'; };
     var h = '<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin-bottom:10px"><b>Maxicare billing emails</b><span class="muted">From karlaluansing.maxicare@gmail.com since Jan 1, 2026 · ' +
       (MB.docs.length ? plural(MB.docs.length, "email") : "nothing yet") + (at && !isNaN(at) ? " · last checked " + e(at.toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })) : "") +
       (m.caughtUp ? " · up to date" : " · still reading older emails") + '</span>' +
-      (un && can("billing.edit") ? '<button class="btn sm pri" data-z1="mbrcpt" style="margin-left:auto">Match ' + plural(un, "receipt") + '</button>' : "") + '</div>' +
-      '<div class="tiles" style="margin:0">' +
-      tile("Billed, last 30 days", peso(sum(billed, function (s) { return s.amount; })), plural(billed.length, "statement")) +
-      tile("Collected, last 30 days", peso(sum(paid, function (s) { return s.paid_amount; })), plural(paid.length, "SOA") + " paid") +
-      tile("2307 to collect", peso(sum(tax, function (s) { return s.cwt_amount; })), plural(tax.length, "paid SOA") + " missing it") +
-      tile("Suspension notices", String(Object.keys(susp).length), "accounts with unpaid SOAs") +
-      (function () {
-        var mp = B.payouts.filter(function (d) { return String(d.provider).toLowerCase() === "maxicare" && d.received_on >= from; });
-        var due = B.payouts.filter(function (d) { return d.from_mail && !d.receipt_no; }).length;
-        return tile("Commission received, last 30 days", peso(sum(mp, function (d) { return d.net_amount; })), plural(mp.length, "payout") + (due ? " · " + due + " need Karla's receipt" : ""));
-      })() + '</div></div>';
-    return h;
+      '<span class="chips" role="group" aria-label="Period" style="margin:0 0 0 auto">' + [["30", "Last 30 days"], ["month", "This month"], ["year", "This year"]].map(function (x) {
+        return '<button class="chip" data-z1="mper" data-v="' + x[0] + '" aria-pressed="' + (per === x[0]) + '">' + x[1] + '</button>'; }).join("") + '</span></div>' +
+      '<div class="z1-flow">' +
+      step(1, "Billed" + lbl, peso(bAmt), plural(billed.length, "statement") + " from Maxicare") +
+      step(2, "Collected" + lbl, peso(pAmt), plural(paid.length, "SOA") + " paid" + (bAmt > 0 && pAmt <= bAmt ? " · " + Math.round(pAmt / bAmt * 100) + "% of billed" : "")) +
+      step(3, "Commission received" + lbl, peso(sum(comm, function (d) { return d.net_amount; })), plural(comm.length, "payout") + (due.length ? " · " + due.length + " need Karla's receipt" : "")) +
+      step(4, "Still unpaid by clients", peso(sum(open, function (s) { return s.amount; })), plural(open.length, "SOA") + (late.length ? " · " + late.length + " overdue" : " · none overdue")) + '</div>';
+    var todo = [];
+    if (late.length) todo.push(['fneedon', "", "bad", plural(late.length, "overdue SOA") + " · " + peso(sum(late, function (s) { return s.amount; }))]);
+    if (Object.keys(susp).length) todo.push(['fneedon', "", "bad", plural(Object.keys(susp).length, "suspension notice")]);
+    if (un && can("billing.edit")) todo.push(["mbrcpt", "", "warn", "Match " + plural(un, "receipt")]);
+    if (tax.length) todo.push(['fneedon', "", "warn", "2307 to collect: " + plural(tax.length, "SOA") + " · " + peso(sum(tax, function (s) { return s.cwt_amount; }))]);
+    if (loose) todo.push(["gopayouts", "", "warn", plural(loose, "commission line") + " to link"]);
+    if (due.length) todo.push(["gopayouts", "", "need", plural(due.length, "receipt") + " Karla owes Maxicare"]);
+    h += '<div class="z1-todo"><span class="small muted">' + (todo.length ? "Needs action:" : "Nothing from the emails needs action.") + '</span>' + todo.map(function (t) {
+      return '<button class="z1-act z1-act-' + t[2] + '" data-z1="' + t[0] + '">' + e(t[3]) + '</button>'; }).join("") + '</div>';
+    return h + monthChart(mx, mxp) + '</div>';
+  }
+  /** One column per month from the first month with Maxicare emails to now (at most the last 12). */
+  function monthChart(mx, mxp) {
+    var first = null;
+    mx.forEach(function (s) { [s.released_on, s.paid_on].forEach(function (d) { if (d && (!first || d < first)) first = d; }); });
+    mxp.forEach(function (d) { if (d.received_on && (!first || d.received_on < first)) first = d.received_on; });
+    if (!first) return "";
+    var now = today(), months = [], y = +first.slice(0, 4), mo = +first.slice(5, 7);
+    while ((y + "-" + String(mo).padStart(2, "0")) <= now.slice(0, 7)) { months.push(y + "-" + String(mo).padStart(2, "0")); mo++; if (mo > 12) { mo = 1; y++; } }
+    months = months.slice(-12);
+    var rows = months.map(function (k) {
+      var b = 0, p = 0, c = 0;
+      mx.forEach(function (s) { if ((s.released_on || "").slice(0, 7) === k) b += s.amount || 0; if ((s.paid_on || "").slice(0, 7) === k) p += s.paid_amount || 0; });
+      mxp.forEach(function (d) { if ((d.received_on || "").slice(0, 7) === k) c += d.net_amount || 0; });
+      return { k: k, b: b, p: p, c: c };
+    });
+    var max = Math.max.apply(null, rows.map(function (r) { return Math.max(r.b, r.p); }).concat([1])), cmax = Math.max.apply(null, rows.map(function (r) { return r.c; }).concat([1]));
+    var short = function (n) { return n >= 1e6 ? "₱" + (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? "₱" + Math.round(n / 1e3) + "K" : n ? "₱" + Math.round(n) : "—"; };
+    var name = function (k) { return new Date(k + "-15T00:00:00").toLocaleString("en-PH", { month: "short" }) + (k.slice(5) === "01" || k === months[0] ? " " + k.slice(2, 4) : ""); };
+    return '<div class="z1-months"><div class="z1-mhead"><span class="secth" style="margin:0">Month by month</span><span class="z1-leg"><i class="z1-l1"></i>Billed <i class="z1-l2"></i>Collected <i class="z1-l3"></i>Commission (own scale)</span></div>' +
+      '<div class="z1-mgrid" style="grid-template-columns:repeat(' + rows.length + ',minmax(0,1fr))">' + rows.map(function (r) {
+        var tip = name(r.k) + ": billed " + peso(r.b) + ", collected " + peso(r.p) + ", commission " + peso(r.c);
+        return '<div class="z1-mcol" title="' + e(tip) + '"><div class="z1-mbars" role="img" aria-label="' + e(tip) + '"><i class="z1-b1" style="height:' + Math.round(r.b / max * 100) + '%"></i><i class="z1-b2" style="height:' + Math.round(r.p / max * 100) + '%"></i><i class="z1-b3" style="height:' + Math.round(r.c / cmax * 100) + '%"></i></div>' +
+          '<span class="z1-mval">' + short(r.b) + '</span><span class="z1-mname">' + e(name(r.k)) + '</span></div>';
+      }).join("") + '</div></div>';
   }
   function mbCands(d) {
     var cwtOnly = (d.cwt || 0) > 0 && !((d.cash || 0) + (d.check || 0)), amt = d.amount || 0, mine = mbOf(d.account);
@@ -530,15 +574,18 @@
       tile("Overdue", peso(sum(overdue, function (s) { return s.amount; })), plural(overdue.length, "SOA")) +
       tile("Commission expected", peso(sum(open.filter(function (s) { return stageIdx(s.stage) <= 3; }), function (s) { return s.commission_expected; })), "on open SOAs") +
       tile("Needs attention", String(need.length), "overdue, stuck or missing 2307") + '</div>';
+    // only the stages that hold SOAs (or the one picked), so the row fits what there is
+    var hidden = 0;
     var stages = '<div class="z1-stages">' + STAGES.map(function (st) {
       var rows = B.soas.filter(function (s) { return s.stage === st.id; });
+      if (!rows.length && Z.fStage !== st.id && B.soas.length) { hidden++; return ""; }
       return '<button class="z1-stage" data-z1="fstage" data-v="' + st.id + '" aria-pressed="' + (Z.fStage === st.id) + '"><span class="k">' + e(st.short) + '</span><span class="v">' + rows.length + '</span><span class="h">' + peso(sum(rows, function (s) { return s.amount; })) + '</span></button>';
-    }).join("") + '</div>';
+    }).join("") + '</div>' + (hidden ? '<p class="muted small" style="margin:-6px 0 12px">' + plural(hidden, "empty stage") + ' hidden.</p>' : "");
     var buckets = [0, 0, 0, 0, 0], bAmt = [0, 0, 0, 0, 0];
     B.soas.forEach(function (s) { var b = aging(s); if (b != null) { buckets[b]++; bAmt[b] += s.amount; } });
     var maxA = Math.max.apply(null, bAmt.concat([1]));
-    var agingHtml = '<div class="card pad" style="margin-bottom:12px"><div class="secth">Unpaid SOAs by days past due</div><div class="stack" style="gap:6px">' +
-      AGING.map(function (lbl, i) { return '<div style="display:grid;grid-template-columns:110px minmax(0,1fr) 140px;gap:10px;align-items:center;font-size:12.5px"><span>' + lbl + '</span><div class="bar"><i style="width:' + Math.round(bAmt[i] / maxA * 100) + '%"></i></div><span class="num" style="text-align:right">' + peso(bAmt[i]) + ' · ' + buckets[i] + '</span></div>'; }).join("") + '</div></div>';
+    var agingHtml = !buckets.some(Boolean) ? "" : '<div class="card pad" style="margin-bottom:12px"><div class="secth">Unpaid SOAs by days past due</div><div class="stack" style="gap:6px">' +
+      AGING.map(function (lbl, i) { if (!buckets[i]) return ""; return '<div style="display:grid;grid-template-columns:110px minmax(0,1fr) 140px;gap:10px;align-items:center;font-size:12.5px"><span>' + lbl + '</span><div class="bar"><i style="width:' + Math.round(bAmt[i] / maxA * 100) + '%"></i></div><span class="num" style="text-align:right">' + peso(bAmt[i]) + ' · ' + buckets[i] + '</span></div>'; }).join("") + '</div></div>';
     var rows = B.soas.filter(function (s) {
       if (Z.fStage !== "all" && s.stage !== Z.fStage) return false;
       if (Z.fProv !== "all" && s.provider !== Z.fProv) return false;
@@ -551,10 +598,11 @@
       '<select class="inp" data-z1f="stage" aria-label="Stage"><option value="all">All stages</option>' + STAGES.map(function (st) { return '<option value="' + st.id + '"' + (Z.fStage === st.id ? " selected" : "") + '>' + e(st.short) + '</option>'; }).join("") + '</select>' +
       '<button class="chip" data-z1="fneed" aria-pressed="' + Z.fNeed + '">Needs attention only</button>' +
       (Z.fStage !== "all" || Z.fProv !== "all" || Z.fNeed || Z.q ? '<button class="btn sm" data-z1="fclear">Clear filters</button>' : "") + '</div>';
-    var table = rows.length ? '<div class="tblwrap"><table class="t"><thead><tr><th>SOA</th><th>Account</th><th>Provider</th><th class="r">Amount</th><th>Due</th><th>Stage</th><th>Flags</th></tr></thead><tbody>' +
+    var provCol = rows.some(function (s) { return s.provider !== rows[0].provider; }), flagCol = rows.some(function (s) { return flagChips(s); });
+    var table = rows.length ? '<div class="tblwrap"><table class="t"><thead><tr><th>SOA</th><th>Account</th>' + (provCol ? '<th>Provider</th>' : "") + '<th class="r">Amount</th><th>Due</th><th>Stage</th>' + (flagCol ? '<th>Flags</th>' : "") + '</tr></thead><tbody>' +
       rows.map(function (s) {
-        return '<tr class="z1-tr" data-z1="opensoa" data-id="' + s.id + '"><td><b>' + e(s.soa_no) + '</b></td><td>' + e(s.account_name) + '<div class="muted small">' + e(s.product || "") + '</div></td><td>' + e(s.provider) +
-          '</td><td class="r num">' + peso(s.amount) + '</td><td>' + fmtDate(s.due_on) + '</td><td><span class="s ' + stageTone(s.stage) + '">' + e(stageInfo(s.stage).short) + '</span></td><td>' + flagChips(s) + '</td></tr>';
+        return '<tr class="z1-tr" data-z1="opensoa" data-id="' + s.id + '"><td><b>' + e(s.soa_no) + '</b></td><td>' + e(s.account_name) + '<div class="muted small">' + e(s.product || (provCol ? "" : s.provider)) + '</div></td>' + (provCol ? '<td>' + e(s.provider) + '</td>' : "") +
+          '<td class="r num">' + peso(s.amount) + '</td><td>' + fmtDate(s.due_on) + '</td><td><span class="s ' + stageTone(s.stage) + '">' + e(stageInfo(s.stage).short) + '</span></td>' + (flagCol ? '<td>' + flagChips(s) + '</td>' : "") + '</tr>';
       }).join("") + '</tbody></table></div>' : '<div class="empty">No SOAs match these filters.</div>';
     return tiles + stages + agingHtml + '<div class="card pad">' + filters + table + '</div>';
   }
@@ -827,6 +875,8 @@
       case "tab": Z.tab = v; render(); return;
       case "fstage": Z.fStage = Z.fStage === v ? "all" : v; render(); return;
       case "fneed": Z.fNeed = !Z.fNeed; render(); return;
+      case "fneedon": Z.fNeed = true; Z.fStage = "all"; render(); var tb = document.querySelector(".z1-filters"); if (tb && tb.scrollIntoView) tb.scrollIntoView({ behavior: "smooth", block: "start" }); return;
+      case "mper": Z.mper = v; render(); return;
       case "fclear": Z.fStage = "all"; Z.fProv = "all"; Z.fNeed = false; Z.q = ""; render(); return;
       case "close": closeModal(); return;
       case "opensoa": openModal({ kind: "soa", id: id }); return;
