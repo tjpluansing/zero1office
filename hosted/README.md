@@ -97,3 +97,16 @@ The script only reads Gmail. The function keeps billing fields only (no PDFs, em
 - `tests/mail_parse_test.cjs`: statement, receipt and notice parsing in `z1-mail` (pass PDFs as arguments to try real ones).
 - `tests/billing_mail_e2e.cjs` (same setup): billing emails update the SOAs, receipts match, notices flag, edits stay.
 - `tests/demo_e2e.cjs` (same setup): demo with sample data and no database calls, real data untouched, LIVE to sign in, Settings > Demo mode.
+
+## Client stats from the same emails
+
+Client stats (Numbers > Client stats) is built from those emails plus SOAs added by hand in Billing & SOA, and redraws
+whenever a new email lands. **Refresh** on the page re-reads everything at once. Per account: renewal date (coverage
+end + 1 day), premium per year (latest regular bill times bills a year) and type (Maxicare billing desk, else the name;
+fix a wrong one with "Fix account types", saved in `meta/clienttypes`). Lives and plans come from Maxicare's
+"Attachment for Billing Statement" Excel breakdowns, counted only (no member names, birthdays or IDs are kept).
+
+To turn on lives and plans and the 10-minute check (once): paste the new `functions/z1-mail/index.ts` over the
+`quick-worker` function and Deploy (Verify JWT stays off), then in the Maxicare Gmail's Apps Script paste the new
+`gmail-sync/Code.gs`, put the key in `KEY` (setup remembers it from then on), pick `setup` and Run. Older breakdowns
+are read once in the background, about 60 emails every 10 minutes.

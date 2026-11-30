@@ -5,11 +5,16 @@
 // only the billing fields below, and saves one document per statement, receipt or notice in app_docs
 // "mailbill/<id>". The app merges them into the SOA tracker (prototype-addon/addon.js, "Billing emails").
 // Kept: statement or receipt number, account number and name, dates, amounts, withholding tax, coverage and billing
-// period, the Gmail link. Not kept: the PDF, the email body, people's addresses, TINs or street addresses.
+// period, the Gmail link, and which Maxicare billing desk sent it (IFG, SME, Corporate). Not kept: the PDF, the email
+// body, people's addresses, TINs or street addresses.
+// Breakdowns ("Attachment for Billing Statement", an Excel member list) are counted only, for Client stats: billing
+// mode, how many members (lives), principals and dependents, and members per plan. No member names, birthdays or IDs
+// are kept (Paolo, 2026-11-30: "Make sure Client Stats is always updated").
 // Deploy: Supabase > Edge Functions > Deploy a new function > name "z1-mail" > paste this file.
 // Secrets: add MAIL_SYNC_KEY (any long random text; the same text goes in Code.gs). Turn off "Verify JWT".
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { extractText, getDocumentProxy } from "npm:unpdf@0.12.1";
+import * as XLSX from "npm:xlsx@0.18.5";
 
 /* z1-mail parse: start (pure functions, also run by hosted/tests/mail_parse_test.cjs) */
 const MONTHS: Record<string, number> = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
@@ -84,10 +89,44 @@ function parseNotice(subject: string) {
   if (f) return { kind: "followup", no: null, account_no: null, account: f[1].trim().slice(0, 120) };
   return null;
 }
-function classify(subject: string): "statement" | "receipt" | "notice" | null {
+/** Maxicare's member breakdown for one statement (rows of the Excel sheet), counted only. */
+function parseBreakdown(rows: unknown[][], subject: string) {
+  const sub = flat(subject), no = (pick(sub, /(BS\d{6,})/i) || "").toUpperCase();
+  if (!no || !Array.isArray(rows)) return null;
+  const cell = (v: unknown) => flat(v == null ? "" : String(v));
+  let mode: string | null = null, period: { from: string | null; to: string | null } | null = null, head = -1;
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
+    const line = (rows[i] || []).map(cell).join(" ");
+    const m = /MODE:\s*([A-Za-z -]+)/i.exec(line); if (m && !mode) mode = m[1].trim().replace(/\s+/g, " ");
+    const p = /Period\s+([A-Za-z]+\.?\s+\d{1,2},?\s+\d{4})\s*-\s*([A-Za-z]+\.?\s+\d{1,2},?\s+\d{4})/i.exec(line); if (p && !period) period = { from: iso(p[1]), to: iso(p[2]) };
+    const up = (rows[i] || []).map((v) => cell(v).toUpperCase());
+    if (head < 0 && up.indexOf("RELATION") > -1 && (up.indexOf("PLAN") > -1 || up.indexOf("LAST NAME") > -1)) { head = i; break; }
+  }
+  if (head < 0) return null;
+  const H = (rows[head] || []).map((v) => cell(v).toUpperCase()), col = (n: string) => H.indexOf(n);
+  const cRel = col("RELATION"), cPlan = col("PLAN"), cId = col("ID NUMBER"), cMove = col("MOVEMENT TYPE"), cNo = col("NO");
+  const ids = new Set<string>(), plans: Record<string, number> = {};
+  let principals = 0, dependents = 0, lives = 0;
+  for (let i = head + 1; i < rows.length; i++) {
+    const r = rows[i] || [], rel = cell(r[cRel]).toUpperCase();
+    if (!rel || (cNo > -1 && !/^\d+$/.test(cell(r[cNo])))) continue;
+    if (cMove > -1 && /delet|cancel|refund|terminat|credit/i.test(cell(r[cMove]))) continue;
+    const id = cId > -1 ? cell(r[cId]) : "";
+    if (id) { if (ids.has(id)) continue; ids.add(id); }
+    lives++;
+    if (/PRINCIPAL|EMPLOYEE|MEMBER/.test(rel)) principals++; else dependents++;
+    const plan = cPlan > -1 ? cell(r[cPlan]).slice(0, 40) : "";
+    if (plan) plans[plan] = (plans[plan] || 0) + 1;
+  }
+  if (!lives) return null;
+  const acct = subjectAccount(sub);
+  return { kind: "breakdown", no, account_no: acct.no, account: acct.name, mode, period, lives, principals, dependents, plans };
+}
+function classify(subject: string): "statement" | "receipt" | "notice" | "breakdown" | null {
   const s = flat(subject);
   if (/Maxicare Receipt\s*\(AR\d+/i.test(s)) return "receipt";
   if (/SUSPENSION NOTICE|Pending SOA/i.test(s)) return "notice";
+  if (/Attachment for Billing Statement/i.test(s) && /BS\d{6,}/i.test(s)) return "breakdown";
   if (/billing statement/i.test(s) && /BS\d{6,}/i.test(s)) return "statement";
   return null;
 }
@@ -107,7 +146,16 @@ async function pdfText(b64: string): Promise<string> {
     return String(text || "");
   } catch { return ""; }
 }
-type Item = { id?: string; subject?: string; date?: string; body?: string; pdf?: string; url?: string };
+async function sheetRows(b64: string): Promise<unknown[][]> {
+  if (!b64) return [];
+  try {
+    const wb = XLSX.read(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { type: "array" });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    return ws ? XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" }) as unknown[][] : [];
+  } catch { return []; }
+}
+type Item = { id?: string; subject?: string; date?: string; body?: string; pdf?: string; xlsx?: string; url?: string; desk?: string };
+const DESKS = ["ifg", "sme", "corporate", "aso"];
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
@@ -119,29 +167,39 @@ Deno.serve(async (req) => {
   const db = createClient(Deno.env.get("SUPABASE_URL")!, key("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEYS"), { auth: { persistSession: false } });
   const rows: { path: string; data: Record<string, unknown> }[] = [], skipped: string[] = [];
   for (const it of items) {
-    const subject = String(it.subject ?? "").slice(0, 400), kind = classify(subject);
+    const subject = String(it.subject ?? "").slice(0, 400), first = classify(subject);
     const url = /^https:\/\/mail\.google\.com\//.test(String(it.url ?? "")) ? String(it.url).slice(0, 400) : null;
     const seen = String(it.date ?? "").slice(0, 40) || null;
-    let doc: Record<string, unknown> | null = null;
-    if (kind === "statement") doc = parseStatement(await pdfText(String(it.pdf ?? "")), subject);
-    else if (kind === "receipt") doc = parseReceipt(String(it.body ?? "").slice(0, 4000), subject, await pdfText(String(it.pdf ?? "")));
-    else if (kind === "notice") doc = parseNotice(subject);
-    if (!doc) { skipped.push(subject.slice(0, 80)); continue; }
-    const id = kind === "notice" ? "n_" + String(it.id ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 40) : (doc.kind === "statement" ? "bs_" : "ar_") + doc.no;
-    if (id === "n_") { skipped.push(subject.slice(0, 80)); continue; }
-    // a statement read from a PDF wins over a forwarded copy without one
-    if (kind === "statement" && doc.total == null) {
-      const { data: had } = await db.from("app_docs").select("data").eq("path", "mailbill/" + id).maybeSingle();
-      if (had && had.data && (had.data as Record<string, unknown>).total != null) continue;
+    const desk = DESKS.indexOf(String(it.desk ?? "")) > -1 ? String(it.desk) : null;
+    // "Attachment for Billing Statement" emails carry the member list (Excel), and sometimes the statement PDF too
+    const kinds = first === "breakdown" ? [it.xlsx ? "breakdown" : "", it.pdf || !it.xlsx ? "statement" : ""].filter(Boolean) : [first];
+    let any = false;
+    for (const kind of kinds) {
+      let doc: Record<string, unknown> | null = null;
+      if (kind === "statement") doc = parseStatement(await pdfText(String(it.pdf ?? "")), subject);
+      else if (kind === "receipt") doc = parseReceipt(String(it.body ?? "").slice(0, 4000), subject, await pdfText(String(it.pdf ?? "")));
+      else if (kind === "notice") doc = parseNotice(subject);
+      else if (kind === "breakdown") doc = parseBreakdown(await sheetRows(String(it.xlsx ?? "")), subject);
+      if (!doc) continue;
+      const id = kind === "notice" ? "n_" + String(it.id ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 40) : (kind === "statement" ? "bs_" : kind === "breakdown" ? "bd_" : "ar_") + doc.no;
+      if (id === "n_") continue;
+      if (desk && (kind === "statement" || kind === "breakdown")) doc.desk = desk;
+      // a statement read from a PDF wins over a forwarded copy without one
+      if (kind === "statement" && doc.total == null) {
+        const { data: had } = await db.from("app_docs").select("data").eq("path", "mailbill/" + id).maybeSingle();
+        if (had && had.data && (had.data as Record<string, unknown>).total != null) { any = true; continue; }
+      }
+      rows.push({ path: "mailbill/" + id, data: { ...doc, id, url, seen, provider: "Maxicare", v: 1 } });
+      any = true;
     }
-    rows.push({ path: "mailbill/" + id, data: { ...doc, id, url, seen, provider: "Maxicare", v: 1 } });
+    if (!any) skipped.push(subject.slice(0, 80));
   }
   // the same statement or receipt can come twice in one batch (forwarded or re-sent emails): keep one row per path,
   // preferring the copy with a total or amount, since Postgres refuses to upsert one row twice in one command
   const byPath = new Map<string, { path: string; data: Record<string, unknown> }>();
   for (const r of rows) {
     const had = byPath.get(r.path);
-    if (!had || (had.data.total == null && had.data.amount == null && (r.data.total != null || r.data.amount != null))) byPath.set(r.path, r);
+    if (!had || (had.data.total == null && had.data.amount == null && (r.data.total != null || r.data.amount != null)) || (r.data.lives as number) > ((had.data.lives as number) || 0)) byPath.set(r.path, r);
   }
   rows.length = 0; byPath.forEach((r) => rows.push(r));
   if (rows.length) {

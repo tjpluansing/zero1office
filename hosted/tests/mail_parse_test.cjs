@@ -5,7 +5,7 @@
 const fs = require('fs'), path = require('path'), { stripTypeScriptTypes } = require('module');
 const src = fs.readFileSync(path.join(__dirname, '../functions/z1-mail/index.ts'), 'utf8');
 const block = src.slice(src.indexOf('/* z1-mail parse: start'), src.indexOf('/* z1-mail parse: end'));
-const P = new Function(stripTypeScriptTypes(block) + '; return { parseStatement, parseReceipt, parseNotice, classify, iso };')();
+const P = new Function(stripTypeScriptTypes(block) + '; return { parseStatement, parseReceipt, parseNotice, parseBreakdown, classify, iso };')();
 let fails = 0; const ok = (c, s, x) => { if (!c) fails++; console.log(c ? 'PASS' : 'FAIL', s, c ? '' : JSON.stringify(x)); };
 
 const BS = 'BILLING STATEMENT Maxicare Healthcare Corporation Maxicare Tower JUAN CRUZ 9700000001 - SAMPLE TRADING OPC MAKATI CITY AGENT/BROKER NAME: SOMEONE Statement Date: November 10, 2026 Statement Number: BS1000000001 BILLING DETAILS Payment Reference Number 10000000011 Total Amount Due PHP 12,345.67 Due Date December 10, 2026 Mode of Payment Coverage Period July 1, 2026 - June 30, 2027 Billing Period November 1, 2026 - November 30, 2026 BILL COMPUTATION SUMMARY Total Amount Due for Non withholding Tax Agent PHP 12,345.67 220.46Less: Withholding Tax, if Withholding Agent (ATC Code: WC160) TOTAL AMOUNT DUE For Withholding Tax Agent PHP 12,125.21 Please settle';
@@ -25,6 +25,20 @@ ok(r.no === 'AR2000000001' && r.account === 'SAMPLE TRADING OPC' && r.paid_on ==
 ok(r.cash === 2891.88 && r.cwt === null && r.check === null, 'cash receipt', r);
 const r2 = P.parseReceipt(RB.replace('2,891.88', '1,752.46'), 'Maxicare Receipt (AR2000000002)', 'Amount Cash AR2000000002 Check CWT 1,752.46 THIS');
 ok(r2.cwt === 1752.46 && r2.cash === null, '2307 (CWT form) receipt', r2);
+
+// member breakdown (Excel rows as SheetJS gives them with header: 1), made-up members
+const HEAD = ['NO', 'EMPLOYEE NO', 'LAST NAME', 'FIRST NAME', 'MIDDLE NAME', 'EXTENSION', 'BIRTH DATE', 'AGE', 'EFFECTIVITY', 'EXPIRY', 'RELATION', 'ID NUMBER', 'PLAN', 'RANK CLASSIFICATION', 'MONTHS', 'PREMIUM', 'PHILHEALTH', 'VAT AMOUNT', 'TOTAL GROSS AMOUNT', 'MOVEMENT TYPE'];
+const mem = (n, rel, id, plan, mv) => [String(n), 'E' + n, 'CRUZ', 'ANA', '', '', '01/01/1990', '36', '08/09/2026', '06/30/2027', rel, id, plan, 'ALL', '1', '2,628.98', '', '315.48', '2,944.46', mv || 'Bill Premium'];
+const rows = [['Maxicare Healthcare Corporation'], ['9700000001 - SAMPLE TRADING OPC'], ['For the Period November 01, 2026 - November 30, 2026'], [''], ['MODE: Monthly'], [''], HEAD,
+  mem(1, 'PRINCIPAL', '1001', 'Gold'), mem(2, 'PRINCIPAL', '1002', 'Gold'), mem(3, 'SPOUSE', '1003', 'Silver'), mem(4, 'PRINCIPAL', '1002', 'Gold'), mem(5, 'PRINCIPAL', '1005', 'Gold', 'Deletion'), ['', '', '', '', '', '', '', '', '', '', 'TOTAL']];
+const bdSub = 'Attachment for Billing Statement No. BS1000000001 Due: December 10, 2026 for Account 9700000001 - SAMPLE TRADING OPC';
+const bd = P.parseBreakdown(rows, bdSub);
+ok(P.classify(bdSub) === 'breakdown', 'breakdown subject classified');
+ok(bd && bd.no === 'BS1000000001' && bd.account_no === '9700000001' && bd.account === 'SAMPLE TRADING OPC', 'breakdown account', bd);
+ok(bd && bd.mode === 'Monthly' && bd.period.from === '2026-11-01' && bd.period.to === '2026-11-30', 'breakdown mode and period', bd);
+ok(bd && bd.lives === 3 && bd.principals === 2 && bd.dependents === 1 && bd.plans.Gold === 2 && bd.plans.Silver === 1, 'lives counted once each, deletions left out', bd);
+ok(bd && !JSON.stringify(bd).includes('CRUZ') && !JSON.stringify(bd).includes('1001'), 'no member names or IDs kept', bd);
+ok(P.parseBreakdown([['nothing']], bdSub) === null, 'no member table: skipped');
 
 ok(P.parseNotice('SUSPENSION NOTICE (Account Level) : BS1000000003 9700000003 - SAMPLE CORP.').no === 'BS1000000003', 'suspension notice');
 ok(P.parseNotice('Re: SAMPLE CORP: Urgent Follow Up on Pending SOA – Nov 1, 2026 Renewal Date').account === 'SAMPLE CORP', 'pending SOA follow-up');
