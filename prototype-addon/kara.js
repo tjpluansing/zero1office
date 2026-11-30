@@ -116,7 +116,7 @@
     propgen: ["proposal generator", "generator", "make a proposal", "new proposal"], proposals: ["proposals", "proposal pipeline"], clients: ["clients", "client stats"],
     leads: ["leads", "lead"], finder: ["leads finder", "finder", "find leads"], reports: ["reports", "report", "ads"], spend: ["subscriptions", "expenses", "spend"],
     files: ["files", "documents", "file repository"], companies: ["companies", "providers", "insurers"], accesses: ["accesses", "connectors", "connections"],
-    health: ["app health", "health"], settings: ["settings"], meetings: ["meetings", "board room"], workflows: ["workflows"], renewals: ["renewals", "renewal"],
+    health: ["app health", "health"], settings: ["settings"], kb: ["knowledge base", "kb", "insurer files", "knowledge"], meetings: ["meetings", "board room"], workflows: ["workflows"], renewals: ["renewals", "renewal"],
     licenses: ["licenses", "license"], hr: ["hr", "hiring", "recruitment", "applicants"], users: ["users", "user management"] };
   function pages() {
     var out = [];
@@ -352,6 +352,18 @@
     });
   }
 
+  /* ---------- insurer questions: the knowledge base (kb.js) ----------
+     Plans, rates, accredited providers, requirements and templates per insurer come from Karla's real files, not
+     guesswork (Paolo, 2026-11-30). Works with or without an AI; with one, any provider (Settings > AI brain). */
+  function askKB(cmd) {
+    K.busy = true; paint();
+    window.Z1KB.answer(cmd, AI, K.hist).then(function (r) {
+      K.busy = false; r = r || {};
+      logIt(cmd, "Answered from the knowledge base" + (r.sources && r.sources[0] ? " (" + r.sources[0].title + ")" : ""));
+      answer({ kind: "kb", text: r.text || "I couldn't find that in the knowledge base.", html: r.html || "", sources: r.sources || [] }, r.spoken || r.text);
+    }, function () { K.busy = false; answer({ kind: "help", text: "I couldn't read the knowledge base just now. Try again in a moment." }); });
+  }
+
   /* ---------- run ---------- */
   function run(cmd, voiced) {
     cmd = String(cmd || "").trim(); if (!cmd || K.busy) return;
@@ -374,6 +386,7 @@
     if (pl && pl.blocked) { answer({ kind: "help", text: pl.blocked }); return; }
     if (pl && pl.auto && !voiced) { doPlan(pl); return; }
     if (pl) { K.plan = pl; answer({ kind: "plan", text: "Here's what I'll do. Press Enter or Do it, or just say yes." }, spokenPlan(pl)); return; }
+    if (window.Z1KB && window.Z1KB.wants(cmd)) { askKB(cmd); return; }
     askClaude(cmd);
   }
   function clearInput() { var i = inp(); if (i) i.value = ""; }
@@ -530,7 +543,7 @@
     ".z1k-hd form{flex:1;display:flex;gap:6px;min-width:0}.z1k-hd .inp{flex:1;font-size:15px;padding:9px 11px;min-width:0}" +
     ".z1k-mic{width:38px;flex:none;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);cursor:pointer;display:grid;place-items:center}" +
     ".z1k-mic svg{width:17px;height:17px}.z1k-mic.on{background:var(--bad);border-color:var(--bad);color:#fff}" +
-    ".z1k-tabs{display:flex;gap:4px;padding:8px 14px 0}.z1k-bd{padding:12px 14px 14px;display:grid;gap:10px}" +
+    ".z1k-kb{max-height:46vh;overflow:auto;display:grid;gap:8px}.z1k-tabs{display:flex;gap:4px;padding:8px 14px 0}.z1k-bd{padding:12px 14px 14px;display:grid;gap:10px}" +
     ".z1k-say{font-size:14px;line-height:1.5}.z1k-live{font-size:12px;font-weight:600;color:var(--ok)}" +
     ".z1k-row{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:9px 11px;cursor:pointer;font:inherit}" +
     ".z1k-row:hover{border-color:var(--gold)}.z1k-row .t{display:grid;gap:1px;min-width:0}.z1k-row small{color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
@@ -635,9 +648,14 @@
       o.P.items.forEach(function (x) { h1 += '<button class="z1k-row" data-z1k="go" data-v="' + h(x.go) + '"><span class="z1k-n">' + x.n + '</span><span class="t"><b>' + h(x.t) + "</b>" + (x.sub ? "<small>" + h(x.sub) + "</small>" : "") + "</span></button>"; });
       if (o.P.ev.length) h1 += '<div class="card pad"><div class="secth">Today and tomorrow</div>' + o.P.ev.slice(0, 8).map(function (e) { return '<div class="z1k-ev"><span>' + (e.d === o.P.t0 ? "Today" : "Tomorrow") + (e.tm ? ", " + h(e.tm) : "") + "</span><b>" + h(e.t) + "</b></div>"; }).join("") + "</div>";
     }
+    if (o && o.kind === "kb") {
+      h1 += o.html ? '<div class="z1k-kb">' + o.html + "</div>" : ""; // built by kb.js from escaped text
+      if (o.sources.length && !/z1kb-src|z1kb-q/.test(o.html)) h1 += '<p class="small muted">Source: ' + o.sources.map(function (s) { return h(s.title) + (s.h ? " (" + h(s.h) + ")" : ""); }).join("; ") + "</p>";
+      h1 += '<div class="actions"><button class="btn sm" data-z1k="go" data-v="kb">Open the knowledge base</button></div>';
+    }
     if (o && o.kind === "team" && o.act.length) h1 += '<div class="z1k-team">' + o.act.slice(0, 18).map(function (e) { return '<button data-z1k="agent" data-v="' + h(e.id) + '" title="' + h(e.now || "") + '">' + av(e, 22, "xs") + h(e.n) + "</button>"; }).join("") + "</div>";
     if (o && o.kind === "agent") h1 += '<div class="actions"><button class="btn sm" data-z1k="ex" data-v="Ask ' + h(byId(o.agent).n) + ' to ">Give ' + h(byId(o.agent).n) + ' a task</button><button class="btn sm" data-z1k="go" data-v="agents">Open My agents</button></div>';
-    if (!K.plan) h1 += '<div class="z1k-ex">' + ["Brief me", "Who's free?", "What is Nina doing?", "Open billing", "Ask Felix to follow up pending requirements", "Add to do: call Maxicare about SOA"].map(function (x) { return '<button class="chip" data-z1k="ex">' + h(x) + "</button>"; }).join("") + "</div>";
+    if (!K.plan) h1 += '<div class="z1k-ex">' + ["Brief me", "Who's free?", "Maxicare rates for a 35 year old", "Accredited hospitals in Makati", "What is Nina doing?", "Ask Felix to follow up pending requirements"].map(function (x) { return '<button class="chip" data-z1k="ex">' + h(x) + "</button>"; }).join("") + "</div>";
     if (!AI) h1 += '<p class="z1k-guard">Built-in commands for now. For questions in your own words, connect an AI (Claude, ChatGPT or Gemini) in Settings &gt; AI brain.</p>';
     return h1;
   }
