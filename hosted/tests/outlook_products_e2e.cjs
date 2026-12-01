@@ -5,6 +5,7 @@ const CASES = [
   { type: 'Prepaid', n: 2 },
   { type: 'SME', opt: 'starter', n: 4 },
   { type: 'SME', opt: 'group', n: 4 },
+  { type: 'SME', opt: 'small', n: 4 },
   { type: 'SME', opt: 'rated', n: 4 },
   { type: 'Corporate', n: 5 },
   { type: 'MPlus vs Corporate', n: 8 },
@@ -48,7 +49,7 @@ const CASES = [
     await p.waitForFunction(() => S.data.approvals && S.data.approvals.some(a => a.pg && a.state === 'waiting'), null, { timeout: 60000 });
     await p.evaluate(() => { S.data.approvals.find(a => a.pg && a.state === 'waiting').state = 'approved'; });
     await p.waitForFunction(() => /email is in Karla's Outlook Drafts/.test(document.querySelector('#content').innerText), null, { timeout: 120000 });
-    if (c.opt) { const want = { starter: '3–9', group: '10–19' }[c.opt] || '10–99'; const body = await p.evaluate(() => (window.__olHtml || '')); ok(body.indexOf('headcount of ' + want + ' employees') >= 0, label + ': email says ' + want + ' employees'); }
+    if (c.opt) { const want = { starter: '3–9', group: '10–19', small: '20–99' }[c.opt] || '10–99'; const body = await p.evaluate(() => (window.__olHtml || '')); ok(body.indexOf('headcount of ' + want + ' employees') >= 0, label + ': email says ' + want + ' employees'); }
     const names = await p.evaluate(() => window.__ol.filter(x => (x.action === 'attach' && !x.inline) || x.action === 'upload').map(x => x.name));
     const txt = await p.evaluate(() => document.querySelector('#content').innerText);
     console.log('   ' + label + ':', names.join(' | '));
