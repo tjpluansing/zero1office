@@ -10,6 +10,7 @@ The same app that runs on claude.ai, hosted on our own domain. People sign in wi
 | `functions/z1-firecrawl/index.ts` | Server function for Leads > Find businesses (Firecrawl search, website check, Maps), members only; needs the `FIRECRAWL_API_KEY` secret |
 | `functions/z1-ai/index.ts` | The AI brain: Ask Kara and the AI-employee chats ask it; it calls Claude, ChatGPT or Gemini (picked in Settings > AI brain) with keys `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` from secrets |
 | `supabase-ai.sql` | Only a Super Admin can change which AI is used (`meta/ai`) |
+| `functions/z1-outlook/index.ts` | Proposal emails: saves the Outlook draft in karla@ask-karla.com with every file attached (never sends); needs `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` |
 | `shim.js` | Sign-in screen, and the stand-in for claude.ai's database, file uploads and downloads |
 | `sw.js` | Serves uploaded files (`/_blob/<id>`) from the private bucket to signed-in people only |
 | `config.js` | Project URL and anon key (public values only) |
@@ -126,3 +127,35 @@ Payouts since Jan 1, 2026 are read once in the background (property `afterDv`).
 
 The old "INVOICE 3000…" emails from Maxicare's cashier stopped in mid-2025; payments since then come as
 "Maxicare Receipt (AR…)" emails, which already mark SOAs paid.
+
+## Proposal emails: Outlook drafts with every file attached
+
+On app.ask-karla.com the Proposal generator saves the approved email in **karla@ask-karla.com's Outlook Drafts** with
+Karla's signature image in place and every file attached (pubmat, the client's proposal PDF, primer, PCCs guide, or the
+product's own list). The `z1-outlook` server function does it with a Microsoft app of its own. It only makes drafts in
+that one mailbox and never sends: Karla opens the draft, checks it and presses Send. Until it's set up, the page says the
+draft wasn't made and Karla can still use Save all files and Copy the email.
+
+One-time setup (Paolo, as Microsoft 365 admin):
+
+1. **Microsoft app.** entra.microsoft.com > Applications > App registrations > New registration. Name
+   `Zero1Office Outlook drafts`, "Accounts in this organizational directory only", no redirect URI > Register.
+   Copy the **Application (client) ID** and **Directory (tenant) ID** from its Overview.
+2. **Secret.** Certificates & secrets > New client secret (24 months) > copy the **Value** right away (it shows once).
+3. **Permission.** API permissions > Add a permission > Microsoft Graph > **Application permissions** > `Mail.ReadWrite` >
+   Add. Then press **Grant admin consent for Ask Karla**.
+4. **Supabase.** Edge Functions > Deploy a new function > name `z1-outlook` > paste `functions/z1-outlook/index.ts` > Deploy,
+   then turn off "Verify JWT". Edge Functions > Secrets: add `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`
+   (and `OUTLOOK_MAILBOX` only if drafts should go somewhere other than karla@ask-karla.com).
+5. Put a calendar reminder for when the secret runs out (step 2); then make a new one and update `MS_CLIENT_SECRET`.
+
+`Mail.ReadWrite` as an application permission reaches every mailbox in the tenant, though the function only ever uses
+karla@. To lock the app to Karla's mailbox alone (optional), skip step 3's consent and in Exchange Online PowerShell run:
+
+```
+New-ServicePrincipal -AppId <client id> -ObjectId <Enterprise applications > this app > Object ID> -DisplayName "Zero1Office Outlook drafts"
+New-ManagementScope -Name "Karla mailbox" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'karla@ask-karla.com'"
+New-ManagementRoleAssignment -App <client id> -Role "Application Mail.ReadWrite" -CustomResourceScope "Karla mailbox"
+```
+
+Test: `node hosted/tests/outlook_draft_e2e.cjs` (same setup as `e2e.cjs`; Microsoft is mocked).

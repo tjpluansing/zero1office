@@ -952,7 +952,8 @@
     }
     if (dr && dr.via === "gmail") h += '<div class="z1-box" role="status"><b>The email is in your Gmail Drafts, addressed to ' + e(o.to) + '.</b><span class="small">' + (dr.attached ? dr.attached + " of " + o.files.length + " files are already attached" + (dr.attached < o.files.length ? "; attach the rest from the saved files" : "") : "Attach the " + (o.files.length ? o.files.length + " saved files" : "files")) + (dr.sig ? ", and Karla\'s signature image is in place" : "") + '. Check it, then press Send in Gmail.</span>' + (dr.link ? '<a class="btn sm pri" style="justify-self:start" href="' + e(dr.link) + '" target="_blank" rel="noopener">Open the draft in Gmail</a>' : '') + '</div>';
     else if (dr && dr.box && dr.box !== KARLA_BOX) h += '<div class="z1-box" role="alert"><b>Heads up: this draft is in ' + e(dr.box) + '\'s Outlook, not Karla\'s.</b><span class="small">Proposals go out from ' + KARLA_BOX + '. Before sending, set From to ' + KARLA_BOX + ' in Outlook (you need Send As on her mailbox), or reconnect Microsoft 365 in claude.ai as Karla so drafts land in her Outlook.</span></div>';
-    if (dr && dr.flow) h += '<div class="z1-box" role="status"><b>Power Automate is saving the email in Karla\'s Outlook Drafts (' + KARLA_BOX + '), addressed to ' + e(o.to) + ', with all ' + dr.flowN + ' file' + (dr.flowN === 1 ? "" : "s") + ' attached.</b><span class="small">It shows up in Drafts within a minute or two. Open it' + (o.kind !== "generic" ? ", insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature)" : "") + ', check the attachments, then press Send in Outlook. If it isn\'t there after 5 minutes, check the flow\'s run history in Power Automate.</span><a class="btn sm pri" style="justify-self:start" href="https://outlook.office.com/mail/drafts" target="_blank" rel="noopener">Open Outlook Drafts</a></div>';
+    if (dr && dr.hosted) h += '<div class="z1-box" role="status"><b>The email is in Karla\'s Outlook Drafts (' + KARLA_BOX + '), addressed to ' + e(o.to) + ', with ' + dr.hostedN + ' of ' + o.files.length + ' file' + (o.files.length === 1 ? "" : "s") + ' attached' + (dr.hostedSig ? ' and Karla\'s signature image in place' : '') + '.</b><span class="small">' + (dr.hostedMiss.length ? 'Attach these yourself in Outlook (Save all files has them): ' + dr.hostedMiss.map(e).join(", ") + '. ' : '') + (o.kind !== "generic" && !dr.hostedSig ? 'Insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature). ' : '') + 'Open it, check it, then press Send in Outlook.</span><a class="btn sm pri" style="justify-self:start" href="' + e(/^https:\/\//.test(dr.link) ? dr.link : "https://outlook.office.com/mail/drafts") + '" target="_blank" rel="noopener">Open the draft in Outlook</a></div>';
+    else if (dr && dr.flow) h += '<div class="z1-box" role="status"><b>Power Automate is saving the email in Karla\'s Outlook Drafts (' + KARLA_BOX + '), addressed to ' + e(o.to) + ', with all ' + dr.flowN + ' file' + (dr.flowN === 1 ? "" : "s") + ' attached.</b><span class="small">It shows up in Drafts within a minute or two. Open it' + (o.kind !== "generic" ? ", insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature)" : "") + ', check the attachments, then press Send in Outlook. If it isn\'t there after 5 minutes, check the flow\'s run history in Power Automate.</span><a class="btn sm pri" style="justify-self:start" href="https://outlook.office.com/mail/drafts" target="_blank" rel="noopener">Open Outlook Drafts</a></div>';
     else if (dr && dr.via !== "gmail") h += (dr.obErr ? '<div class="z1-box" role="alert">' + e(dr.obErr) + ' Attach the files from Save all files.</div>' : '') + '<div class="z1-box" role="status"><b>The email is in ' + (dr.box === KARLA_BOX ? "Karla\'s Outlook Drafts (" + KARLA_BOX + ")" : "the Outlook Drafts") + ', addressed to ' + e(o.to) + '.</b><span class="small">Open it' + (o.kind !== "generic" ? ", insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature)" : "") + (function () { var n = o.files.filter(function (f) { return !linkOf(f); }).length, l = o.files.length - n; return (n ? ', attach the ' + n + ' saved file' + (n === 1 ? "" : "s") + ' (Save all files gives them as one zip)' : "") + (l ? ', the ' + l + ' linked file' + (l === 1 ? " is" : "s are") + ' already in the email as links' : ""); })() + ', then press Send in Outlook.</span>' + (dr.link ? '<a class="btn sm pri" style="justify-self:start" href="' + e(dr.link) + '" target="_blank" rel="noopener">Open the draft in Outlook</a>' : '') + '</div>';
     if (G.mailErr) h += '<div class="z1-box" role="alert">' + G.mailErr + '</div>';
     h += '<div class="actions">' +
@@ -1027,6 +1028,8 @@
     var cl = window.claude;
     Promise.all([cl && cl.use ? cl.use("mcp") : Promise.resolve(null), via === "gmail" ? gmailParts(o) : null]).then(function (x) {
       var mcp = x[0]; parts = x[1];
+      // app.ask-karla.com has no connectors; its z1-outlook server function makes the draft with every file attached.
+      if (!mcp && via !== "gmail" && window.Z1Host && window.Z1Host.outlook) { box = KARLA_BOX; return hostedDraft(o, cc); }
       if (!mcp) throw { code: "unavailable_here" };
       if (via === "gmail") {
         var gi = { to: [o.to], subject: o.subject, htmlBody: parts.html };
@@ -1056,7 +1059,7 @@
     }).then(function (res) {
       var p = (res && res.payload) || {}, link = p.viewUrl || p.webLink || p.weblink || p.web_link || "";
       if (via === "gmail" && !link && p.id) link = "https://mail.google.com/mail/#drafts";
-      G.sending = false; G.draft = { via: via, link: /^https:\/\//.test(link) ? link : "", attached: parts ? parts.n : 0, sig: parts ? parts.sig : false, box: box, flow: !!p.flow, flowN: p.flowN || 0, obErr: OB.err || "" }; OB.err = "";
+      G.sending = false; G.draft = { via: via, link: /^https:\/\//.test(link) ? link : "", attached: parts ? parts.n : 0, sig: parts ? parts.sig : false, box: box, flow: !!p.flow, flowN: p.flowN || 0, obErr: OB.err || "", hosted: !!p.hosted, hostedN: p.attached || 0, hostedSig: !!p.sig, hostedMiss: p.missed || [] }; OB.err = "";
       log("draft"); ap.state = "sent"; if (window.Z1PropLog) window.Z1PropLog.stage(ap.id, "Sent"); ap.when = "Draft in " + app + " " + nowLabel() + " today"; try { save(); } catch (err) { /* optional */ }
       G.ghlInfo = ghlInfo(o); clearPersonal(); say("Draft ready in " + app); render(); ghlLog();
     }, function (err) {
@@ -1064,6 +1067,35 @@
       G.mailErr = err && err.code === "unavailable_here" ? app + " can't be reached from this view. Open Zero1Office on claude.ai with " + (via === "gmail" ? "Gmail" : "Microsoft 365") + " connected, or copy the email." : mailError(err, via);
       render();
     });
+  }
+
+  /* ---------- Outlook draft on app.ask-karla.com (Paolo, 2026-12-01) ----------
+     The z1-outlook server function saves the draft in karla@ask-karla.com, then each file goes up one at a time: Karla's
+     signature image inline above "Please consider the environment", then the product's files in order, with the client's
+     proposal PDF among them. A file that doesn't go up is named, so Karla attaches just that one. Nothing is sent. */
+  function hostedDraft(o, cc) {
+    var OL = window.Z1Host.outlook, sigAt = o.kind === "generic" ? -1 : o.html.indexOf("<p>Please consider the environment");
+    var html = sigAt >= 0 ? o.html.slice(0, sigAt) + '<p><img src="cid:z1sig" alt="Karla Luansing, Maxicare" style="max-width:600px;height:auto"></p>' + o.html.slice(sigAt) : o.html;
+    var res = { hosted: true, attached: 0, sig: false, missed: [] }, id = "";
+    say("Saving the draft in Outlook…");
+    return OL.create({ to: o.to, cc: cc, subject: o.subject, html: html }).then(function (d) {
+      id = d.id; res.webLink = d.webLink || "";
+      var chain = Promise.resolve();
+      if (sigAt >= 0) chain = chain.then(function () {
+        return fetch(SIG_IMG).then(function (r) { if (!r.ok) throw 0; return r.blob(); })
+          .then(function (bl) { return OL.attach(id, { name: "Karla Luansing - MAXICARE Email Signature.jpg", type: bl.type || "image/jpeg", blob: bl, inline: true, cid: "z1sig" }); })
+          .then(function () { res.sig = true; }, function () { /* the signature can be inserted in Outlook */ });
+      });
+      o.files.forEach(function (f, i) {
+        chain = chain.then(function () {
+          if (f.missing) { res.missed.push(f.label || f.name); return; }
+          say("Attaching " + (i + 1) + " of " + o.files.length + ": " + f.name);
+          return fileBlob(f).then(function (bl) { return OL.attach(id, { name: f.name, type: bl.type, blob: bl }); })
+            .then(function () { res.attached++; }, function () { res.missed.push(f.label || f.name); });
+        });
+      });
+      return chain;
+    }).then(function () { return { payload: res }; });
   }
 
   /* ---------- GoHighLevel (Paolo, 2026-11-25: proposals go into a "Proposals" pipeline) ----------
