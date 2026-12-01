@@ -461,6 +461,8 @@
     var tax = B.soas.filter(function (s) { return flags(s).m2307; });
     var susp = {}; B.soas.forEach(function (s) { if (flags(s).suspended) susp[mbNorm(s.account_name)] = 1; });
     var due = mxp.filter(function (d) { return !d.receipt_no; }), loose = 0;
+    /* Paolo, 2026-12-01: a ₱0 commission looked broken while Maxicare paused payouts, so the tile names the last one. */
+    var last = mxp.reduce(function (t, d) { return d.received_on && d.received_on > t ? d.received_on : t; }, "");
     mxp.forEach(function (d) { (d.lines || []).forEach(function (l) { if (!l.soa_ids && !d.receipt_no) loose++; }); });
     var m = MB.meta || {}, at = m.at ? new Date(m.at) : null, un = MB.unmatched.length;
     var bAmt = sum(billed, function (s) { return s.amount; }), pAmt = sum(paid, function (s) { return s.paid_amount; });
@@ -473,7 +475,7 @@
       '<div class="z1-flow">' +
       step(1, "Billed" + lbl, peso(bAmt), plural(billed.length, "statement") + " from Maxicare") +
       step(2, "Collected" + lbl, peso(pAmt), plural(paid.length, "SOA") + " paid" + (bAmt > 0 && pAmt <= bAmt ? " · " + Math.round(pAmt / bAmt * 100) + "% of billed" : "")) +
-      step(3, "Commission received" + lbl, peso(sum(comm, function (d) { return d.net_amount; })), plural(comm.length, "payout") + (due.length ? " · " + due.length + " need Karla's receipt" : "")) +
+      step(3, "Commission received" + lbl, peso(sum(comm, function (d) { return d.net_amount; })), (comm.length ? plural(comm.length, "payout") : "No payouts") + (last ? " · last payout received " + fmtDate(last) : "") + (due.length ? " · " + due.length + " need Karla's receipt" : "")) +
       step(4, "Still unpaid by clients", peso(sum(open, function (s) { return s.amount; })), plural(open.length, "SOA") + (late.length ? " · " + late.length + " overdue" : " · none overdue")) + '</div>';
     var todo = [];
     if (late.length) todo.push(['fneedon', "", "bad", plural(late.length, "overdue SOA") + " · " + peso(sum(late, function (s) { return s.amount; }))]);
