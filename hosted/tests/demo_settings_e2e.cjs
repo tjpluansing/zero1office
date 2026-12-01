@@ -12,16 +12,17 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   await p.waitForSelector('#z1hForm'); await p.fill('#z1hE', 'paolo@ask-karla.com'); await p.fill('#z1hP', 'paolo-pass-123');
   await p.click('#z1hGo');
   await p.waitForFunction(() => window.Z1Auth && Z1Auth.me && Z1Auth.me(), null, { timeout: 30000 }); await p.waitForTimeout(1500);
-  await p.click('#nav [data-go="settings"]'); await p.waitForTimeout(500);
+  await p.evaluate(() => go('settings')); /* Settings may be folded in the menu */ await p.waitForTimeout(500);
   await p.click('#z1demoCard [data-z1pg="clients"]'); await p.waitForTimeout(300);
   await p.click('#z1demoCard [data-z1demo="save"]'); await p.waitForTimeout(800);
   ok(await p.evaluate(() => !document.querySelector('[data-z1pg="clients"]').checked && !__fakeState.docs['meta/demo'].pages.includes('clients')), 'untick saves');
   await p.reload(); await p.waitForFunction(() => window.Z1Auth && Z1Auth.me && Z1Auth.me(), null, { timeout: 30000 }); await p.waitForTimeout(1500);
-  await p.click('#nav [data-go="settings"]'); await p.waitForTimeout(500);
+  await p.evaluate(() => go('settings')); /* Settings may be folded in the menu */ await p.waitForTimeout(500);
   ok(await p.evaluate(() => !document.querySelector('[data-z1pg="clients"]').checked), 'still unticked after reload');
   await p.click('#z1mode [data-z1mode="demo"]');
   await p.waitForFunction(() => window.Z1Host && Z1Host.demo && window.S && S.data, null, { timeout: 15000 }); await p.waitForTimeout(1500);
   ok(await p.evaluate(() => !document.querySelector('#side [data-go="clients"]') && !!document.querySelector('#side [data-go="office"]')), 'demo opened by a signed-in person hides the unticked page');
+  ok(await p.evaluate(() => { go('reports'); return !document.querySelector('#content .z1tab[data-go="clients"]'); }), 'the unticked page is not offered as a tab on Reports either');
   // signed out on this browser (sign-in card > DEMO): the demo still follows the saved ticks
   await p.click('#z1mode [data-z1mode="live"]');
   await p.waitForFunction(() => window.Z1Auth && Z1Auth.me && Z1Auth.me() && !Z1Host.demo, null, { timeout: 30000 }); await p.waitForTimeout(1000);

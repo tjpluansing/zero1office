@@ -40,7 +40,7 @@ const { chromium } = require('playwright');
     };
   });
   ok(nav.heads.includes('Quick links'), 'Quick links heading shows');
-  ok(nav.buttons > 30 && nav.iconed === nav.buttons, 'every menu item has an icon: ' + nav.iconed + '/' + nav.buttons);
+  ok(nav.buttons === 26 && nav.iconed === nav.buttons, 'every menu item has an icon: ' + nav.iconed + '/' + nav.buttons);
   ok(nav.links.length === 3 && nav.links.every(l => l[2] === '_blank' && /^https:/.test(l[1])), 'Outlook, OneDrive, GoHighLevel open in a new tab: ' + JSON.stringify(nav.links));
   ok(nav.settingsFolded === 'false' && nav.filesHidden, 'Settings folded on first visit');
 
@@ -54,6 +54,25 @@ const { chromium } = require('playwright');
   await p.fill('#msearch', 'outlook'); await p.waitForTimeout(300);
   ok(await p.evaluate(() => document.querySelectorAll('#nav a.z1ql').length === 1), 'search finds the Outlook quick link');
   await p.fill('#msearch', ''); await p.waitForTimeout(300);
+  // tabs: the 9 folded pages open as tabs on their main page
+  const tabsOn = (v) => p.evaluate((v) => { go(v); return { tabs: [...document.querySelectorAll('#content > .z1tabs .z1tab')].map(t => t.getAttribute('data-go') + (t.classList.contains('on') ? '*' : '')), menuOn: [...document.querySelectorAll('#nav button.nav.on')].map(b => b.getAttribute('data-go')) }; }, v);
+  for (const [host, child] of [['approvals', 'content'], ['proposals', 'propgen'], ['hr', 'applicants'], ['reports', 'clients'], ['campaigns', 'outreach'], ['settings', 'company'], ['accesses', 'aibrain'], ['kb', 'market']]) {
+    const a = await tabsOn(host), b = await tabsOn(child);
+    ok(a.tabs.join() === host + '*,' + child && b.tabs.join() === host + ',' + child + '*' && b.menuOn.join() === host, 'tabs ' + host + ' / ' + child + ': ' + JSON.stringify([a, b]));
+  }
+  await p.evaluate(() => go('approvals'));
+  await p.click('#content .z1tab[data-go="content"]'); await p.waitForTimeout(200);
+  ok(await p.evaluate(() => S.view === 'content' && /Content approvals/.test(document.getElementById('content').innerText)), 'clicking the Content approvals tab opens it');
+  const hidden = await p.evaluate(() => ['meetings', 'partners', 'content', 'propgen', 'applicants', 'clients', 'outreach', 'company', 'aibrain', 'market'].filter(id => document.querySelector('#nav [data-go="' + id + '"]')));
+  ok(hidden.length === 0, 'folded pages, Meetings and Referral partners are out of the menu: ' + hidden);
+  await p.fill('#msearch', 'partner'); await p.waitForTimeout(300);
+  ok(await p.evaluate(() => !document.querySelector('#nav [data-go="partners"]')), 'Referral partners stays hidden in search');
+  await p.fill('#msearch', 'outreach'); await p.waitForTimeout(300);
+  ok(await p.evaluate(() => !!document.querySelector('#nav [data-go="outreach"]')), 'search still finds a tab page (Outreach inboxes)');
+  await p.fill('#msearch', ''); await p.waitForTimeout(300);
+  ok(await p.evaluate(() => !document.querySelector('#nav [data-go="outreach"]') && document.querySelectorAll('#nav button.nav').length === 26), 'clearing search puts the menu back to 26 items');
+  ok(await p.evaluate(() => !!document.querySelector('#topbar [data-act="boardroom"], button') && [...document.querySelectorAll('button')].some(b => /Board room/.test(b.textContent))), 'Board room button still opens Meetings');
+
   // menu re-render keeps the groups (no duplicates, Quick links once)
   await p.evaluate(() => { renderNav(); renderNav(); });
   ok(await p.evaluate(() => document.querySelectorAll('#nav .grp').length === 7 && document.querySelectorAll('#nav a.z1ql').length === 3), 'repeat renders stay clean');

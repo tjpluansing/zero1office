@@ -40,7 +40,9 @@ const { chromium } = require('playwright');
   ok(await p.evaluate(() => { const d = window.__fakeState.docs['z1users/ana_ask_karla_com']; return d && d.mustChange && !d.pw; }), 'staff record saved with mustChange, no password stored');
   await p.screenshot({ path: '/tmp/h2-added.png' });
   // company profile
-  await click('[data-go="company"]'); await p.waitForTimeout(500);
+  // Company profile is a tab on Settings since the menu clean-up (2026-12-01)
+  await click('#nav [data-go="settings"]'); await p.waitForTimeout(300);
+  await click('#content .z1tab[data-go="company"]'); await p.waitForTimeout(500);
   await p.fill('#zc-name', 'Ask Karla Insurance Agency');
   await p.evaluate(() => document.querySelector('form[data-form="z1co"]').requestSubmit());
   await p.waitForTimeout(800);
