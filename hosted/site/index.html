@@ -9912,7 +9912,12 @@ body.z1-locked .wrap{visibility:hidden}
    Enrollments (Gia), LOA requests (Rina), Referral partners (Carlo), Applicants (Leo), Market notes (Rex).
    Saved in S.data.lists[key].
    Applicants also keep a resume (Paolo, 2026-11-27: "Add upload resume under applicants"): the file goes to
-   Files > Resumes through window.Z1Files, and the row keeps only {id, name} of that file. */
+   Files > Resumes through window.Z1Files, and the row keeps only {id, name} of that file.
+   Applicants follow a hiring process (Paolo, 2026-12-01: "There should be status of application"):
+   Applied, Screening, Interview, Assessment, Reference check, Job offer, Pre-employment, Hired, or closed as
+   Not a fit, Withdrew, Declined the offer or Kept on file. Each row keeps r.hist [{st, d}] (the date each
+   status was set), r.docs {key: date} (pre-employment papers ticked, never the ID numbers), r.ivd (interview
+   date), r.start (start date) and a short r.note. Old "New" rows read as "Applied". */
 (function () {
   if (typeof VIEWS !== "object" || !VIEWS || typeof NAV === "undefined" || window.Z1Lists) return;
   if (!S.data.lists || typeof S.data.lists !== "object") S.data.lists = {};
@@ -9927,6 +9932,52 @@ body.z1-locked .wrap{visibility:hidden}
     return n;
   }
   function who(id, fb) { return typeof nn === "function" ? nn(id) : fb; }
+
+  /* ---------- hiring process (applicants) ---------- */
+  var HIRE = {
+    /* [status, what to do now, Leo's task verb] */
+    steps: [
+      ["Applied", "Read the resume and reply within 2 days.", "Read the resume of"],
+      ["Screening", "Short phone call: availability, expected pay, work setup and start date.", "Phone-screen"],
+      ["Interview", "Interview with Karla. Set the interview date below.", "Set up and hold the interview with"],
+      ["Assessment", "Short practical test, e.g. draft a follow-up email to an insurer and fix a messy schedule. For sales roles, a mock client call.", "Give the practical test to"],
+      ["Reference check", "Call 2 references, the previous supervisor if possible.", "Check the references of"],
+      ["Job offer", "Karla approves, then send the offer in writing: pay, start date, probation (up to 6 months), hours and benefits.", "Send the job offer to"],
+      ["Pre-employment", "Collect the papers below and sign the contract and confidentiality agreement before day 1.", "Collect the pre-employment papers of"],
+      ["Hired", "Set the start date. Report the new hire to SSS, PhilHealth and Pag-IBIG within 30 days (HR > Onboard).", ""],
+    ],
+    closed: ["Not a fit", "Withdrew", "Declined the offer", "Kept on file"],
+    sales: ["Financial advisor", "Licensed agent", "Sub-agent"],
+    /* pre-employment papers: [key, label, hint] */
+    staff: [
+      ["tin", "TIN", "Or BIR Form 1902 if this is their first job."], ["sss", "SSS number", ""], ["ph", "PhilHealth number (PIN)", ""], ["hdmf", "Pag-IBIG MID number", ""],
+      ["f2316", "BIR Form 2316 from their last employer this year", "Skip if they had no job this year."], ["nbi", "NBI clearance", ""], ["ids", "Two valid government IDs", ""],
+      ["psa", "PSA birth certificate", ""], ["school", "Diploma or transcript", ""], ["med", "Medical certificate", "Pre-employment check-up."],
+      ["bank", "Payroll bank account", ""], ["emer", "Emergency contact", ""], ["sign", "Signed contract and confidentiality agreement", "Probation standards written in the contract."],
+    ],
+    agent: [
+      ["ic", "Insurance Commission agent license", "Or proof they passed the agent's qualifying exam and filed for the license."], ["tin", "TIN", ""], ["nbi", "NBI clearance", ""],
+      ["ids", "Two valid government IDs", ""], ["accr", "Insurer accreditation forms (e.g. Maxicare)", ""], ["bank", "Bank account for commissions", ""],
+      ["sign", "Signed agent agreement and confidentiality agreement", ""],
+    ],
+  };
+  var STEP_NAMES = HIRE.steps.map(function (x) { return x[0]; });
+  function hStep(r) { return STEP_NAMES.indexOf(r.st); }
+  function hClosed(r) { return HIRE.closed.indexOf(r.st) >= 0; }
+  function hDocs(r) { return HIRE.sales.indexOf(r.role) >= 0 ? HIRE.agent : HIRE.staff; }
+  function hDocsDone(r) { var d = r.docs || {}; return hDocs(r).filter(function (x) { return d[x[0]]; }).length; }
+  function hSince(r) { var h = r.hist && r.hist.length ? r.hist[r.hist.length - 1].d : r.date || r.at; return h || ""; }
+  function hDays(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || "") ? Math.max(0, Math.round((new Date(today() + "T00:00:00") - new Date(d + "T00:00:00")) / 864e5)) : 0; }
+  function hNext(r) { var i = hStep(r); return i >= 0 ? HIRE.steps[i][1] : ""; }
+  function hFix(r) {
+    if (r.st === "New" || !r.st) r.st = "Applied";
+    if (!Array.isArray(r.hist)) r.hist = [{ st: r.st, d: r.date || r.at || today() }];
+    if (!r.docs || typeof r.docs !== "object") r.docs = {};
+  }
+  function hSet(r, st) {
+    if (!st || r.st === st) return false;
+    r.st = st; if (!Array.isArray(r.hist)) r.hist = []; r.hist.push({ st: st, d: today() }); return true;
+  }
 
   /* f: [key, label, type, options|placeholder, required]. type: text, num, date, sel, ins (insurer select). */
   var CFG = [
@@ -9949,11 +10000,12 @@ body.z1-locked .wrap{visibility:hidden}
         ["date", "Last statement sent", "date"], ["st", "Status", "sel", ["Active", "Paused"]]],
       done: function (r) { return r.st === "Paused"; } },
     { key: "applicants", nav: "Team", after: "agents", label: "Applicants", agent: "leo", agentName: "Leo", one: "applicant",
-      intro: "People who applied to work with Ask Karla, staff or sales.", files: "Resumes",
+      intro: "People who applied to work with Ask Karla, staff or sales, and where each one is in the hiring process.", files: "Resumes", pipe: 1,
       works: "screens and follows up each open applicant",
-      f: [["name", "Applicant name", "text", "e.g. Maria Santos", 1], ["role", "Role", "sel", ["Secretary", "Financial advisor", "Licensed agent", "Sub-agent"]], ["date", "Applied on", "date"],
-        ["st", "Stage", "sel", ["New", "Screening", "Interview", "Hired", "Not a fit"]]],
-      done: function (r) { return r.st === "Hired" || r.st === "Not a fit"; } },
+      f: [["name", "Applicant name", "text", "e.g. Maria Santos", 1], ["role", "Role", "sel", ["Secretary", "Financial advisor", "Licensed agent", "Sub-agent"]],
+        ["contact", "Email or mobile", "text", "e.g. 0917 123 4567"], ["date", "Applied on", "date"],
+        ["st", "Status", "sel", STEP_NAMES.concat(HIRE.closed)]],
+      done: function (r) { return r.st === "Hired" || HIRE.closed.indexOf(r.st) >= 0; } },
     { key: "market", nav: "Numbers", after: "partners", label: "Market notes", agent: "rex", agentName: "Rex", one: "market note",
       intro: "New plans, price changes, IC circulars and questions clients keep asking.",
       works: "looks into each open note",
@@ -9962,8 +10014,12 @@ body.z1-locked .wrap{visibility:hidden}
       done: function (r) { return r.st === "Looked into"; } },
   ];
 
-  var E = { key: null, edit: null, err: "" };
-  function rows(c) { if (!Array.isArray(S.data.lists[c.key])) S.data.lists[c.key] = []; return S.data.lists[c.key]; }
+  var E = { key: null, edit: null, err: "", open: null, flt: "" };
+  function rows(c) {
+    if (!Array.isArray(S.data.lists[c.key])) S.data.lists[c.key] = [];
+    if (c.pipe) S.data.lists[c.key].forEach(hFix);
+    return S.data.lists[c.key];
+  }
   function byKey(k) { return CFG.filter(function (c) { return c.key === k; })[0]; }
 
   CFG.forEach(function (c) {
@@ -9975,6 +10031,7 @@ body.z1-locked .wrap{visibility:hidden}
 
   function cell(c, r, f) {
     var v = r[f[0]];
+    if (c.pipe && f[0] === "st") return pipeCell(r);
     if (f[2] === "date") return esc(nice(v));
     return esc(v == null ? "" : String(v));
   }
@@ -10018,6 +10075,66 @@ body.z1-locked .wrap{visibility:hidden}
     document.body.appendChild(inp); inp.click();
   }
 
+  /* ---------- hiring process UI ---------- */
+  function pill(r) {
+    var i = hStep(r), tone = r.st === "Hired" ? "ok" : hClosed(r) ? "" : i >= 5 ? "warn" : "info";
+    var st = tone ? "background:var(--" + tone + "-soft);color:var(--" + tone + ");border-color:transparent" : "";
+    return '<span class="pill" style="' + st + '">' + esc(r.st) + "</span>";
+  }
+  function pipeCell(r) {
+    var i = hStep(r), days = hDays(hSince(r));
+    if (hClosed(r)) return pill(r) + '<div class="muted small">Closed ' + esc(nice(hSince(r))) + "</div>";
+    if (r.st === "Hired") return pill(r) + '<div class="muted small">' + (r.start ? "Starts " + esc(nice(r.start)) : "Set the start date") + "</div>";
+    var bar = '<span aria-hidden="true" style="display:inline-flex;gap:2px;vertical-align:middle;margin-left:6px">' + STEP_NAMES.map(function (n, k) {
+      return '<i style="display:inline-block;width:9px;height:5px;border-radius:2px;background:' + (k <= i ? "var(--gold)" : "var(--line)") + '"></i>'; }).join("") + "</span>";
+    return pill(r) + bar + '<div class="muted small">Step ' + (i + 1) + " of " + STEP_NAMES.length +
+      (days ? ' · <span' + (days > 5 ? ' style="color:var(--warn);font-weight:600"' : "") + ">" + days + " day" + (days === 1 ? "" : "s") + " here</span>" : "") +
+      (r.st === "Interview" && r.ivd ? " · on " + esc(nice(r.ivd)) : "") + (r.st === "Pre-employment" ? " · " + hDocsDone(r) + "/" + hDocs(r).length + " papers" : "") + "</div>";
+  }
+  function pipeStrip(c) {
+    var all = rows(c), chips = STEP_NAMES.map(function (n) { return [n, all.filter(function (r) { return r.st === n; }).length]; });
+    chips.push(["Closed", all.filter(hClosed).length]);
+    var b = function (key, label, n) {
+      var on = E.flt === key;
+      return '<button class="btn sm' + (on ? " pri" : "") + '" data-zli="flt" data-id="' + esc(key) + '" aria-pressed="' + on + '">' + esc(label) + (n == null ? "" : ' <b>' + n + "</b>") + "</button>";
+    };
+    return '<div class="card pad" style="margin-bottom:12px"><div class="small muted" style="margin-bottom:6px">Hiring process · tap a step to see only those applicants</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">' + b("", "All", all.length) +
+      chips.map(function (x, k) { return (k && k < STEP_NAMES.length ? '<span class="muted" aria-hidden="true">›</span>' : "") + b(x[0], x[0], x[1]); }).join("") + "</div></div>";
+  }
+  function pipeDetail(c, r, span) {
+    var i = hStep(r), when = {};
+    (r.hist || []).forEach(function (h) { when[h.st] = h.d; });
+    var steps = '<ol style="display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;padding:0;margin:0">' + STEP_NAMES.map(function (n, k) {
+      var done = i >= 0 ? k < i : !!when[n], cur = k === i;
+      return '<li class="small" style="' + (cur ? "font-weight:700;color:var(--brand)" : done ? "" : "color:var(--muted)") + '">' + (done ? "✓ " : cur ? "● " : "○ ") + esc(n) +
+        (when[n] ? ' <span class="muted">' + esc(nice(when[n]).replace(/, \d{4}$/, "")) + "</span>" : "") + "</li>"; }).join("") + "</ol>";
+    var next = hClosed(r) ? '<p class="small" style="margin:0"><b>Closed as "' + esc(r.st) + '"</b> on ' + esc(nice(hSince(r))) + ".</p>"
+      : '<p class="small" style="margin:0"><b>Now:</b> ' + esc(hNext(r)) + "</p>";
+    var acts = hClosed(r) ? '<button class="btn sm" data-zli="reopen" data-id="' + r.id + '">Reopen</button>'
+      : (i < STEP_NAMES.length - 1 ? '<button class="btn sm pri" data-zli="next" data-id="' + r.id + '">Move to ' + esc(STEP_NAMES[i + 1]) + " ›</button>" : "") +
+        (i > 0 ? ' <button class="btn sm" data-zli="back" data-id="' + r.id + '">‹ Back to ' + esc(STEP_NAMES[i - 1]) + "</button>" : "") +
+        ' <span class="muted small" style="margin:0 4px">Close as</span>' + HIRE.closed.map(function (x) { return '<button class="btn sm" data-zli="close" data-id="' + r.id + '" data-st="' + esc(x) + '">' + esc(x) + "</button>"; }).join(" ");
+    var dates = '<div class="two"><label class="fld">Interview date<input class="inp" type="date" data-zlc="ivd" data-id="' + r.id + '" value="' + esc(r.ivd || "") + '"></label>' +
+      '<label class="fld">Start date<input class="inp" type="date" data-zlc="start" data-id="' + r.id + '" value="' + esc(r.start || "") + '"></label></div>';
+    var docs = hDocs(r), sales = docs === HIRE.agent;
+    var papers = '<div><h4 style="margin:0 0 4px">Pre-employment papers <span class="muted small">' + hDocsDone(r) + " of " + docs.length + " · " + (sales ? "sales role" : "staff role") + "</span></h4>" +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 14px">' + docs.map(function (d) {
+        var on = r.docs && r.docs[d[0]];
+        return '<label class="small" style="display:flex;gap:6px;align-items:flex-start"><input type="checkbox" data-zlc="doc" data-id="' + r.id + '" data-doc="' + d[0] + '"' + (on ? " checked" : "") + '><span>' + esc(d[1]) +
+          (d[2] ? ' <span class="muted">' + esc(d[2]) + "</span>" : "") + (on ? ' <span class="muted">(' + esc(nice(on)) + ")</span>" : "") + "</span></label>"; }).join("") + "</div>" +
+      '<p class="muted small" style="margin:6px 0 0">Tick only. Keep ID numbers and copies in the employee file, not here. First-time jobseekers get NBI, police and barangay clearance, PSA certificate and TIN for free with a barangay certificate (RA 11261).</p></div>';
+    var note = '<label class="fld">Notes<textarea class="inp" rows="2" maxlength="500" data-zlc="note" data-id="' + r.id + '" placeholder="e.g. Expects ₱22k, can start Jan 5">' + esc(r.note || "") + "</textarea></label>";
+    return '<tr class="z1hire-d"><td colspan="' + span + '" style="background:var(--surface)"><div class="stack" style="padding:6px 2px">' + steps + next +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">' + acts + "</div>" + dates + papers + note + "</div></td></tr>";
+  }
+  function moveTo(c, r, st) {
+    if (!hSet(r, st)) return;
+    if (st === "Hired") { var miss = hDocs(r).length - hDocsDone(r); toast(r.name + " is hired." + (miss ? " " + miss + " pre-employment paper" + (miss === 1 ? " is" : "s are") + " still missing." : "")); }
+    else toast(r.name + ": " + st + ".");
+    save(); render();
+  }
+
   function form(c) {
     var r = E.edit && E.edit !== "new" ? rows(c).filter(function (x) { return x.id === E.edit; })[0] : null;
     var flds = c.f.map(function (f) { return '<label class="fld" for="zl-' + f[0] + '">' + esc(f[1]) + input(f, r) + "</label>"; });
@@ -10033,22 +10150,32 @@ body.z1-locked .wrap{visibility:hidden}
     VIEWS[c.key] = function () {
       if (E.key !== c.key) { E.key = c.key; E.edit = null; E.err = ""; }
       var list = rows(c).slice().sort(function (a, b) { return (c.done(a) - c.done(b)) || String(b.date || "").localeCompare(String(a.date || "")); });
+      if (c.pipe && E.flt) list = list.filter(function (r) { return E.flt === "Closed" ? hClosed(r) : r.st === E.flt; });
+      var span = c.f.length + (c.files ? 1 : 0) + 1;
       var open = list.filter(function (r) { return !c.done(r); }).length;
       var head = "<tr>" + c.f.map(function (f) { return "<th>" + esc(f[1]) + "</th>"; }).join("") + (c.files ? "<th>Resume</th>" : "") + "<th></th></tr>";
       var body = list.map(function (r) {
         return '<tr' + (c.done(r) ? ' class="muted"' : "") + ">" + c.f.map(function (f, i) { return "<td>" + (i === 0 ? "<b>" + cell(c, r, f) + "</b>" : cell(c, r, f)) + "</td>"; }).join("") +
           (c.files ? '<td style="white-space:nowrap">' + cvCell(c, r) + "</td>" : "") +
-          '<td style="white-space:nowrap;text-align:right"><button class="btn sm" data-zli="edit" data-id="' + r.id + '">Edit</button> <button class="btn sm danger" data-zli="del" data-id="' + r.id + '">Delete</button></td></tr>';
+          '<td style="white-space:nowrap;text-align:right">' + (c.pipe ? '<button class="btn sm' + (E.open === r.id ? " pri" : "") + '" data-zli="open" data-id="' + r.id + '" aria-expanded="' + (E.open === r.id) + '">' + (E.open === r.id ? "Hide steps" : "Steps") + "</button> " : "") +
+          '<button class="btn sm" data-zli="edit" data-id="' + r.id + '">Edit</button> <button class="btn sm danger" data-zli="del" data-id="' + r.id + '">Delete</button></td></tr>' +
+          (c.pipe && E.open === r.id ? pipeDetail(c, r, span) : "");
       }).join("");
       return '<div class="ph"><div><h2>' + esc(c.label) + "</h2><p>" + esc(c.intro) + " " + esc(who(c.agent, c.agentName)) + " " + esc(c.works) + "." + (open ? " <b>" + open + " open.</b>" : "") + "</p></div>" +
         (E.edit ? "" : '<button class="btn gold" data-zli="add">+ Add ' + esc(c.one) + "</button>") + "</div>" + (E.edit ? form(c) : "") +
-        '<div class="card pad">' + (list.length ? '<div class="tblwrap"><table class="t" style="min-width:700px">' + head + body + "</table></div>"
-          : '<div class="empty">Nothing here yet. Use + Add ' + esc(c.one) + " to add the first one.</div>") + "</div>";
+        (c.pipe && rows(c).length ? pipeStrip(c) : "") +
+        '<div class="card pad">' + (list.length ? '<div class="tblwrap"><table class="t" style="min-width:' + (c.pipe ? 900 : 700) + 'px">' + head + body + "</table></div>"
+          : '<div class="empty">' + (c.pipe && E.flt ? "No applicants in " + esc(E.flt) + ' right now. <button class="btn sm" data-zli="flt" data-id="">Show all</button>' : "Nothing here yet. Use + Add " + esc(c.one) + " to add the first one.") + "</div>") + "</div>";
     };
   });
 
   window.Z1Lists = {};
   CFG.forEach(function (c) { window.Z1Lists[c.key] = { rows: function () { return rows(c); }, open: function () { return rows(c).filter(function (r) { return !c.done(r); }); }, nice: nice, today: today }; });
+  window.Z1Lists.applicants.steps = STEP_NAMES.slice();
+  window.Z1Lists.applicants.closed = HIRE.closed.slice();
+  window.Z1Lists.applicants.next = hNext;
+  window.Z1Lists.applicants.task = function (r) { var i = hStep(r); return i >= 0 && HIRE.steps[i][2] ? HIRE.steps[i][2] + " " + r.name : ""; };
+  window.Z1Lists.applicants.days = function (r) { return hDays(hSince(r)); };
 
   document.addEventListener("click", function (ev) {
     var b = ev.target && ev.target.closest && ev.target.closest("[data-zli]"); if (!b) return;
@@ -10060,6 +10187,15 @@ body.z1-locked .wrap{visibility:hidden}
     else if (k === "cv-pick" && r && c.files) pickCv(c, r);
     else if (k === "cv-view" && r && r.cv) { if (window.Z1Files && window.Z1Files.view) window.Z1Files.view(r.cv.id); }
     else if (k === "edit" && r) { E.edit = id; E.err = ""; render(); }
+    else if (k === "flt" && c.pipe) { E.flt = id || ""; render(); }
+    else if (k === "open" && r) { E.open = E.open === id ? null : id; render(); }
+    else if (k === "next" && r) { var ni = hStep(r); if (ni >= 0 && ni < STEP_NAMES.length - 1) moveTo(c, r, STEP_NAMES[ni + 1]); }
+    else if (k === "back" && r) { var bi = hStep(r); if (bi > 0) moveTo(c, r, STEP_NAMES[bi - 1]); }
+    else if (k === "close" && r) { var cs = b.getAttribute("data-st"); if (HIRE.closed.indexOf(cs) >= 0) moveTo(c, r, cs); }
+    else if (k === "reopen" && r) {
+      var back = (r.hist || []).slice().reverse().filter(function (h) { return STEP_NAMES.indexOf(h.st) >= 0 && h.st !== "Hired"; })[0];
+      moveTo(c, r, back ? back.st : "Applied");
+    }
     else if (k === "del" && r) {
       ask("Delete this " + c.one + "?", "<b>" + esc(String(r[c.f[0][0]] || "")) + "</b> will be removed.", "Delete", function () {
         S.data.lists[c.key] = rows(c).filter(function (x) { return x.id !== id; }); save(); render(); toast("Deleted.");
@@ -10076,10 +10212,24 @@ body.z1-locked .wrap{visibility:hidden}
     E.err = miss ? "Fill in " + miss[1].toLowerCase() + "." : "";
     if (E.err) { render(); return; }
     var cvIn = c.files ? document.getElementById("zl-cv") : null, cvFile = cvIn && cvIn.files && cvIn.files[0], row;
-    if (E.edit === "new") { v.id = uid("zl"); v.at = today(); rows(c).push(v); row = v; toast(c.one.charAt(0).toUpperCase() + c.one.slice(1) + " added."); }
-    else { row = rows(c).filter(function (x) { return x.id === E.edit; })[0]; if (row) Object.keys(v).forEach(function (k) { row[k] = v[k]; }); toast("Saved changes."); }
+    if (E.edit === "new") { v.id = uid("zl"); v.at = today(); if (c.pipe) { v.hist = [{ st: v.st, d: v.date || v.at }]; v.docs = {}; } rows(c).push(v); row = v; toast(c.one.charAt(0).toUpperCase() + c.one.slice(1) + " added."); }
+    else {
+      row = rows(c).filter(function (x) { return x.id === E.edit; })[0];
+      if (row) { var newSt = v.st; if (c.pipe) delete v.st; Object.keys(v).forEach(function (k) { row[k] = v[k]; }); if (c.pipe) hSet(row, newSt); }
+      toast("Saved changes.");
+    }
     E.edit = null; save(); render();
     if (cvFile && row) uploadCv(c, row, cvFile);
+  });
+  /* hiring details: dates, papers and notes save as they change */
+  document.addEventListener("change", function (ev) {
+    var el = ev.target && ev.target.closest && ev.target.closest("[data-zlc]"); if (!el) return;
+    var c = byKey(S.view); if (!c || !c.pipe) return;
+    var r = rows(c).filter(function (x) { return x.id === el.getAttribute("data-id"); })[0]; if (!r) return;
+    var k = el.getAttribute("data-zlc");
+    if (k === "doc") { var dk = el.getAttribute("data-doc"); if (el.checked) r.docs[dk] = today(); else delete r.docs[dk]; save(); render(); return; }
+    if (k === "ivd" || k === "start") { r[k] = /^\d{4}-\d{2}-\d{2}$/.test(el.value) ? el.value : ""; save(); render(); toast(k === "ivd" ? "Interview date saved." : "Start date saved."); return; }
+    if (k === "note") { r.note = String(el.value || "").slice(0, 500); save(); toast("Note saved."); }
   });
   if (byKey(S.view)) render();
 })();
@@ -10483,7 +10633,7 @@ body.z1-locked .wrap{visibility:hidden}
     ] },
     { id: "hire", t: "Hire", s: "Find and choose the secretary", items: [
       ["jd", "Approve the job description and salary", "See the suggested job post and pay below."],
-      ["post", "Post the job", "JobStreet, Indeed, LinkedIn and local Facebook job groups. Leo tracks every applicant in Team > Applicants."],
+      ["post", "Post the job", "JobStreet, Indeed, LinkedIn and local Facebook job groups. Leo tracks every applicant and their status in HR > Applicants."],
       ["screen", "Screen applicants", "Short phone call: availability, pay expectation, work setup, start date."],
       ["test", "Interview and give a short practical test", "For example: draft a follow-up email to an insurer and fix a messy schedule."],
       ["ref", "Check 2 references", "Previous supervisor if possible."],
@@ -10651,7 +10801,7 @@ body.z1-locked .wrap{visibility:hidden}
   }
   function hireTab(st) {
     var apps = window.Z1Lists && window.Z1Lists.applicants ? window.Z1Lists.applicants.rows() : [];
-    var open = apps.filter(function (a) { return a.st !== "Hired" && a.st !== "Not a fit"; });
+    var open = window.Z1Lists && window.Z1Lists.applicants ? window.Z1Lists.applicants.open() : [];
     return checklist(st) +
       '<div class="grid2" style="margin-top:14px"><div class="card pad stack"><h3 style="margin:0">Suggested pay</h3>' +
       '<p class="small" style="margin:0">Metro Manila minimum is <b>' + peso(WAGE) + ' a day</b>, about <b>' + peso(minMonthly()) + ' a month</b> for a 5-day week. Administrative assistants in Makati average about <b>₱21,000 a month</b>.</p>' +
@@ -11700,13 +11850,17 @@ body.z1-locked .wrap{visibility:hidden}
   });
   list.push(function () {
     var L = zl("applicants"); if (!L) return {};
-    var open = L.open(), fresh = open.filter(function (r) { return r.st === "New"; });
+    var open = L.open(), fresh = open.filter(function (r) { return r.st === "Applied" || r.st === "New"; });
+    var stuck = L.days ? open.filter(function (r) { return r.st !== "Applied" && L.days(r) > 5; }) : [];
     var leo = {
       now: open.length ? "Working with " + plural(open.length, "applicant") : "No applicants open",
-      tasks: open.slice(0, 6).map(function (r) { return (r.st === "New" ? "Screen " : r.st === "Screening" ? "Finish screening " : "Set up the interview with ") + r.name + " (" + (r.role || "applicant").toLowerCase() + ")"; }),
+      tasks: open.slice(0, 6).map(function (r) { return (L.task && L.task(r) || "Follow up " + r.name) + " (" + (r.role || "applicant").toLowerCase() + ")"; }),
       k: "Applicants hired", kc: L.rows().filter(function (r) { return r.st === "Hired"; }).length, kg: Math.max(1, L.rows().length),
     };
-    return { agents: { leo: leo }, items: fresh.length ? [{ who: "leo", title: plural(fresh.length, "new applicant"), tone: "info", badge: "Hiring", sub: fresh.slice(0, 2).map(function (r) { return r.name; }).join(", "), path: "view:applicants" }] : [] };
+    var items = [];
+    if (fresh.length) items.push({ who: "leo", title: plural(fresh.length, "new applicant"), tone: "info", badge: "Hiring", sub: fresh.slice(0, 2).map(function (r) { return r.name; }).join(", "), path: "view:applicants" });
+    if (stuck.length) items.push({ who: "leo", title: plural(stuck.length, "applicant") + " waiting over 5 days", tone: "info", badge: "Hiring", sub: stuck.slice(0, 2).map(function (r) { return r.name + " (" + r.st + ")"; }).join(", "), path: "view:applicants" });
+    return { agents: { leo: leo }, items: items };
   });
   list.push(function () {
     var L = zl("market"); if (!L) return {};

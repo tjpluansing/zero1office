@@ -461,13 +461,17 @@
   });
   list.push(function () {
     var L = zl("applicants"); if (!L) return {};
-    var open = L.open(), fresh = open.filter(function (r) { return r.st === "New"; });
+    var open = L.open(), fresh = open.filter(function (r) { return r.st === "Applied" || r.st === "New"; });
+    var stuck = L.days ? open.filter(function (r) { return r.st !== "Applied" && L.days(r) > 5; }) : [];
     var leo = {
       now: open.length ? "Working with " + plural(open.length, "applicant") : "No applicants open",
-      tasks: open.slice(0, 6).map(function (r) { return (r.st === "New" ? "Screen " : r.st === "Screening" ? "Finish screening " : "Set up the interview with ") + r.name + " (" + (r.role || "applicant").toLowerCase() + ")"; }),
+      tasks: open.slice(0, 6).map(function (r) { return (L.task && L.task(r) || "Follow up " + r.name) + " (" + (r.role || "applicant").toLowerCase() + ")"; }),
       k: "Applicants hired", kc: L.rows().filter(function (r) { return r.st === "Hired"; }).length, kg: Math.max(1, L.rows().length),
     };
-    return { agents: { leo: leo }, items: fresh.length ? [{ who: "leo", title: plural(fresh.length, "new applicant"), tone: "info", badge: "Hiring", sub: fresh.slice(0, 2).map(function (r) { return r.name; }).join(", "), path: "view:applicants" }] : [] };
+    var items = [];
+    if (fresh.length) items.push({ who: "leo", title: plural(fresh.length, "new applicant"), tone: "info", badge: "Hiring", sub: fresh.slice(0, 2).map(function (r) { return r.name; }).join(", "), path: "view:applicants" });
+    if (stuck.length) items.push({ who: "leo", title: plural(stuck.length, "applicant") + " waiting over 5 days", tone: "info", badge: "Hiring", sub: stuck.slice(0, 2).map(function (r) { return r.name + " (" + r.st + ")"; }).join(", "), path: "view:applicants" });
+    return { agents: { leo: leo }, items: items };
   });
   list.push(function () {
     var L = zl("market"); if (!L) return {};
