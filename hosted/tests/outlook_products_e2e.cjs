@@ -50,6 +50,13 @@ const CASES = [
     await p.evaluate(() => { S.data.approvals.find(a => a.pg && a.state === 'waiting').state = 'approved'; });
     await p.waitForFunction(() => /email is in Karla's Outlook Drafts/.test(document.querySelector('#content').innerText), null, { timeout: 120000 });
     if (c.opt) { const want = { starter: '3–9', group: '10–19', small: '20–99' }[c.opt] || '10–99'; const body = await p.evaluate(() => (window.__olHtml || '')); ok(body.indexOf('headcount of ' + want + ' employees') >= 0, label + ': email says ' + want + ' employees'); }
+    const links = await p.evaluate(() => { const d = document.createElement('div'); d.innerHTML = window.__olHtml || '';
+      const ql = [...d.querySelectorAll('p')].find(x => /QUICK LINKS/.test(x.textContent)); const items = ql && ql.nextElementSibling ? [...ql.nextElementSibling.children] : [];
+      const bare = [...d.querySelectorAll('li, p')].filter(x => /(Working File|ACU\/PEME)/.test(x.textContent) && !x.querySelector('a') && !x.querySelector('li'));
+      return { ql: items.length, qlLinked: items.filter(li => { const a = li.querySelector('a'); return a && /^https:\/\//.test(a.getAttribute('href')); }).length, bare: bare.map(x => x.textContent),
+        bad: [...d.querySelectorAll('a')].map(a => a.getAttribute('href')).filter(h => !/^(https:\/\/|mailto:|tel:)/.test(h || '')) }; });
+    if (c.type === 'SME' || c.type === 'MPlus vs Corporate') ok(links.ql === 4 && links.qlLinked === 4, label + ': Quick Links & Resources has 4 working links (' + links.qlLinked + '/' + links.ql + ')');
+    ok(!links.bare.length && !links.bad.length, label + ': every link in the email is clickable' + (links.bare.length || links.bad.length ? ' ' + JSON.stringify(links) : ''));
     const names = await p.evaluate(() => window.__ol.filter(x => (x.action === 'attach' && !x.inline) || x.action === 'upload').map(x => x.name));
     const txt = await p.evaluate(() => document.querySelector('#content').innerText);
     console.log('   ' + label + ':', names.join(' | '));

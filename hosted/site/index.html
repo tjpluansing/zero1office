@@ -6651,6 +6651,14 @@ body.z1-locked .wrap{visibility:hidden}
     "<p>If you have any questions or need clarifications, please feel free to reach out to me at 0977 217 6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>I would be happy to assist you in identifying the most suitable healthcare protection option based on your needs and budget.</p>" +
     "<p>Thank you, and I look forward to assisting you with your healthcare protection needs.</p>" + KARLA_SIGNATURE;
+  // Paolo, 2026-12-01: every link in the proposal emails is clickable. The two working files point at the Google Sheet
+  // Karla's own SME emails link to (her Maxicare Gmail, Nov 2026). Used by the SME and MPlus vs Corporate emails.
+  var WORKING_FILE = "https://docs.google.com/spreadsheets/d/1Lx2NgTjXna-jdp71AuzLv_i7G6V6e4C4FREnm8iyCWs/edit?gid=644421052#gid=644421052";
+  var QUICK_LINKS = "<p><b>QUICK LINKS &amp; RESOURCES</b></p><ul>" +
+    "<li>Maxicare Website: <a href=\"https://www.maxicare.com.ph/#care-center\">List of Accredited Provider Hospitals/Clinics and Doctors</a></li>" +
+    "<li>Working Files: <a href=\"" + WORKING_FILE + "\">List of Accredited Provider Hospitals/Clinics and Doctors</a></li>" +
+    "<li>Maxicare Clinics (PCCs): <a href=\"https://www.maxicare.com.ph/services/visit-locations\">(Contact details, Address, and Operating Hours)</a></li>" +
+    "<li>Working File: <a href=\"" + WORKING_FILE + "\">List of ACU/PEME Providers</a></li></ul>";
   function mvcTemplate(name) { return "<p>Dear " + e(name) + ",</p>" + MVC_BODY; }
   // Karla's Maxicare MPlus vs Corporate email, word for word as Paolo sent it (2026-11-25); "Sir/Madam" becomes the client's name.
   var MVC_BODY = "<p>Good day!</p>" +
@@ -6689,8 +6697,7 @@ body.z1-locked .wrap{visibility:hidden}
     "<li><b>Proposal Turnaround Time:</b> The Account Officer will prepare and send the formal proposal in a minimum of 10 working days, provided there are no employees or dependents over the standard age limit.</li></ul>" +
     "<p>Attached is the template for the Employee Benefit Setup. This will be helpful if you have not yet provided details of your current HMO coverage, as it will allow us to provide a more accurate quotation.<br>Please fill this out with your chosen benefit preferences and send your BIR Form 2303 so we can verify your registered business type.<br>Additionally, I’ve attached a sample Standard Corporate HMO plan and a list of add-on benefits for your reference.</p>" +
     "<p>Please note that as a Maxicare member, you can enjoy free and unlimited consultations and laboratory procedures exclusively at Maxicare Primary Care Clinics (PCCs).<br>These services availed at PCCs will not be deducted from your Maximum Benefit Limit (MBL).</p>" +
-    "<p><b>List of Accredited Provider Hospitals/Clinics and Doctors</b><br>Working Files: <a href=\"https://docs.google.com/spreadsheets/d/1aOsCNVLq6yVgX11I5e5k23qYom4wIdxaXT27gS6N5YE/edit?gid=2134231315#gid=2134231315\">https://docs.google.com/spreadsheets/d/1aOsCNVLq6yVgX11I5e5k23qYom4wIdxaXT27gS6N5YE/edit?gid=2134231315#gid=2134231315</a><br>Maxicare Website: <a href=\"https://www.maxicare.com.ph/#care-center\">https://www.maxicare.com.ph/#care-center</a></p>" +
-    "<p><b>List of Maxicare Primary Care Clinics (PCCs)</b><br>Maxicare Website: <a href=\"https://www.maxicare.com.ph/services/visit-locations\">https://www.maxicare.com.ph/services/visit-locations</a></p>" +
+    QUICK_LINKS +
     "<p><b>9 Major Hospitals of Maxicare</b></p><ul>" + ["Asian Hospital and Medical Center", "Cardinal Santos Medical Center", "Cebu Doctors University Hospital", "Chong Hua Hospital", "Davao Doctors Hospital", "Makati Medical Center", "St. Luke's Medical Center - Global City", "St. Luke's Medical Center - Quezon City", "The Medical City"].map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" +
     "<p>I'd be happy to discuss our products and programs in greater detail at your most convenient time.<br>When would be a good time to schedule the meeting, this week or next week?</p>" +
     "<p>Should you have any questions or need clarifications, please feel free to contact me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
@@ -6729,7 +6736,7 @@ body.z1-locked .wrap{visibility:hidden}
     "<p><b>Useful Links:</b></p><ul>" +
     "<li><a href=\"https://www.maxicare.com.ph/services/visit-locations\">Maxicare Primary Care Clinic Locations</a></li>" +
     "<li><a href=\"https://www.maxicare.com.ph/#care-center\">Accredited Hospitals, Clinics, and Doctors</a></li>" +
-    "<li>Working File - List of ACU/PEME Providers</li></ul>" +
+    "<li><a href=\"" + WORKING_FILE + "\">Working File - List of ACU/PEME Providers</a></li></ul>" +
     "<p>Should you have any questions or need further clarification, please feel free to reach out to me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>Thank you, and I look forward to the opportunity to serve as your trusted Health Benefit Solutions Partner.</p>" + KARLA_SIGNATURE;
   // Paolo, 2026-12-01: the Starter plan is for 3-9 employees, so its email says so instead of 10-99.
@@ -6759,11 +6766,7 @@ body.z1-locked .wrap{visibility:hidden}
     "<li>Attached is the Employee Benefit Setup template. This will be helpful if you have not yet provided details of your current HMO coverage, as it will allow us to provide a more accurate quotation.</li>" +
     "<li>Please fill this out with your chosen benefit preferences and send your BIR Form 2303 so we can verify your registered business type.</li></ul>" +
     "<p><b>💡Make the Most of Maxicare Clinics (PCCs)</b><br>Your employees can enjoy unlimited consultations and laboratory procedures at Maxicare PCCs without deductions from their MBL, helping preserve their benefit limits for other covered medical needs.</p>" +
-    "<p><b>QUICK LINKS &amp; RESOURCES</b></p><ul>" +
-    "<li>Maxicare Website: <a href=\"https://www.maxicare.com.ph/#care-center\">List of Accredited Provider Hospitals/Clinics and Doctors</a></li>" +
-    "<li>Working Files: List of Accredited Provider Hospitals/Clinics and Doctors</li>" +
-    "<li>Maxicare Clinics (PCCs): <a href=\"https://www.maxicare.com.ph/services/visit-locations\">(Contact details, Address, and Operating Hours)</a></li>" +
-    "<li>Working File: List of ACU/PEME Providers</li></ul>" +
+    QUICK_LINKS +
     "<p><b>9 Major Hospitals of Maxicare</b></p><ul>" + ["Asian Hospital and Medical Center", "Cardinal Santos Medical Center", "Cebu Doctors University Hospital", "Chong Hua Hospital", "Davao Doctors Hospital", "Makati Medical Center", "St. Luke's Medical Center - Global City", "St. Luke's Medical Center - Quezon City", "The Medical City"].map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" +
     "<p>Should you have any questions or need clarifications, please feel free to reach out to me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>Thank you, and I look forward to partnering with your organization.</p>" + KARLA_SIGNATURE;
