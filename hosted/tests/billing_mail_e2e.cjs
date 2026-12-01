@@ -45,7 +45,7 @@ const { chromium } = require('playwright');
   let txt = await view();
   ok(/Maxicare billing emails/.test(txt) && /Suspension notice/.test(txt) && /Maxicare follow-up/.test(txt), 'sync bar and flags show');
   ok(!/Find SOAs in Gmail/.test(txt), 'old Gmail button hidden once emails sync');
-  ok(/Billed, last 30 days/i.test(txt) && /Still unpaid by clients/i.test(txt) && /Needs action/.test(txt) && /Match 1 receipt/i.test(txt) && !/2307 to collect/i.test(txt) && /Month by month/i.test(txt), 'money flow, action list (only what has something) and one receipt to match');
+  ok(/Billed, 20\d\d/i.test(txt) && /Whole year/.test(txt) && /Semi-annual/.test(txt) && /Still unpaid by clients/i.test(txt) && /Needs action/.test(txt) && /Match 1 receipt/i.test(txt) && !/2307 to collect/i.test(txt) && /Month by month/i.test(txt), 'money flow, action list (only what has something) and one receipt to match');
 
   // match the receipt by hand
   await p.evaluate(() => document.querySelector('[data-z1="mbrcpt"]').click());
@@ -72,7 +72,29 @@ const { chromium } = require('playwright');
   ok(s1c.disbursement_id === 'mxdv_2004000001' && s1c.commission_amount === 900 && s1c.stage === 'receipt_due', 'commission tied to BS…001 by its AR number; Karla\'s receipt now due: ' + s1c.stage);
   ok(s3c.disbursement_id === 'mxdv_2004000001' && s3c.commission_amount === 200, 'commission tied to Example Trading by account name');
   txt = await view();
-  ok(/Commission received, last 30 days/i.test(txt) && /1 need Karla's receipt/i.test(txt), 'commission tile shows the payout and the receipt Karla owes');
+  ok(/Commission received, 20\d\d/i.test(txt) && /1 need Karla's receipt/i.test(txt), 'commission tile shows the payout and the receipt Karla owes');
+  // expected commission: estimated from the payouts until Karla sets a rate, then her rate
+  ok(/Maxicare at 9\.3\d*%, estimated from payouts/.test(txt), 'expected commission uses a rate estimated from payouts: ' + (txt.match(/Maxicare at [^\n]*/) || [''])[0]);
+  await p.evaluate(() => document.querySelector('[data-z1="rates"]').click());
+  await p.waitForSelector('#z1rate-Maxicare');
+  await p.fill('#z1rate-Maxicare', '10');
+  await p.evaluate(() => document.querySelector('[data-z1form="rates"]').requestSubmit());
+  await p.waitForTimeout(300);
+  const rates = await p.evaluate(() => JSON.parse(localStorage.getItem('zero1office-billing:v1')).rates);
+  txt = await view();
+  ok(rates && rates.Maxicare === 0.1 && /Commission expected\s*₱\s?500\.00/i.test(txt) && /Maxicare at 10%(?!,)/.test(txt), 'Karla\'s 10% rate fills Commission expected on the open SOA: ' + (txt.match(/Commission expected[^\n]*\n[^\n]*/i) || [''])[0]);
+  // period options and stepping back
+  await p.evaluate(() => document.querySelector('[data-z1="mper"][data-v="month"]').click());
+  const mon = await p.evaluate(() => document.querySelector('[data-z1="moff"]').nextElementSibling.textContent);
+  await p.evaluate(() => document.querySelector('[data-z1="moff"][data-v="1"]').click());
+  const mon2 = await p.evaluate(() => document.querySelector('[data-z1="moff"]').nextElementSibling.textContent);
+  txt = await view();
+  ok(mon !== mon2 && /Commission received, Nov|Commission received, [A-Z][a-z]{2} 20/i.test(txt), 'monthly view steps back a month: ' + mon + ' → ' + mon2);
+  await p.evaluate(() => document.querySelector('[data-z1="mper"][data-v="quarter"]').click());
+  txt = await view(); ok(/Commission received, Q\d 20\d\d/i.test(txt), 'quarterly label');
+  await p.evaluate(() => document.querySelector('[data-z1="mper"][data-v="half"]').click());
+  txt = await view(); ok(/Commission received, (Jan–Jun|Jul–Dec) 20\d\d/i.test(txt), 'semi-annual label');
+  await p.evaluate(() => document.querySelector('[data-z1="mper"][data-v="year"]').click());
   await p.evaluate(() => { document.querySelector('[data-z1="tab"][data-v="payouts"]').click(); });
   await p.waitForTimeout(300);
   await p.evaluate(() => { const r = document.querySelector('[data-z1="openpayout"][data-id="mxdv_2004000001"]'); if (r) r.click(); });

@@ -146,7 +146,41 @@
       form_2307_on: null, commission_rate: null, commission_expected: null, auto_comm: false, disbursement_id: null, commission_amount: null,
       closed_on: null, ghl_link: null, notes: null, stage: "draft", stage_changed_at: new Date().toISOString() };
   }
-  function commit(msg) { store(DATA_KEY, B); if (msg) say(msg); render(); pushLive(); }
+  function commit(msg) { LR = {}; store(DATA_KEY, B); if (msg) say(msg); render(); pushLive(); }
+  /** Commission rates. Paolo, 2026-12-01: "Expected commissions is not updating." SOAs from the emails carry no
+      rate, so each provider has a default rate Karla can set (B.rates). Until she does, the rate is estimated from
+      the payouts already tied to SOAs: commission lines ÷ the amounts of the SOAs they pay. */
+  var LR = {};
+  function learnedRate(prov) {
+    var P = String(prov).toLowerCase(), hit = LR[P];
+    if (hit && Date.now() - hit.t < 1500) return hit.r; // one render asks this once per SOA
+    var r = learnRate(P); LR[P] = { r: r, t: Date.now() }; return r;
+  }
+  function learnRate(P) {
+    var seen = {}, c = 0, a = 0;
+    B.payouts.forEach(function (d) {
+      if (String(d.provider).toLowerCase() !== P) return;
+      (d.lines || []).forEach(function (l) {
+        var ids = [].concat(l.soa_ids || []).filter(function (id) { return !seen[id] && soa(id); });
+        if (!ids.length || !(Number(l.amount) > 0)) return;
+        c += Number(l.amount); ids.forEach(function (id) { seen[id] = 1; var x = soa(id); a += Number(x.paid_amount != null ? x.paid_amount : x.amount) || 0; });
+      });
+    });
+    var r = a > 0 ? c / a : 0;
+    return r > 0 && r < 0.5 ? Math.round(r * 10000) / 10000 : null;
+  }
+  function provRate(prov) {
+    var set = (B.rates || {})[prov];
+    if (set != null) return { rate: set, set: true };
+    var l = learnedRate(prov); return l != null ? { rate: l, set: false } : null;
+  }
+  function pct(r) { return (Math.round(r * 10000) / 100) + "%"; }
+  /** What the SOA should earn: a typed amount wins, then the SOA's own rate, then the provider's default rate. */
+  function expComm(s) {
+    if (s.commission_expected != null && !s.auto_comm) return s.commission_expected;
+    var r = s.commission_rate != null ? s.commission_rate : (provRate(s.provider) || {}).rate;
+    return r != null ? Math.round((Number(s.amount) || 0) * r * 100) / 100 : Number(s.commission_expected) || 0;
+  }
 
   // Paolo, 2026-11-25: "Remove all dummy data". The tracker starts empty; old sample SOAs and payouts are removed
   // from saved data (matched on id and number together), and anything Paolo or Karla added is kept.
@@ -449,14 +483,23 @@
       2026-11-30: "Adjust data in the dashboard depending on what is in the emails for easier and clear understanding."
       The period chips change every number; the month chart has one column per month that has emails (up to 12);
       the action list only shows what has something in it. */
-  var MPER = { "30": ", last 30 days", month: ", this month", year: ", this year" };
+  /* Paolo, 2026-12-01: "Options: Whole Year, Semi-annual, quarterly and monthly." ‹ › step back to earlier periods. */
+  var MPER = { month: 1, quarter: 3, half: 6, year: 12 }, MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function mbPeriod() {
+    var per = MPER[Z.mper] ? Z.mper : "year", n = MPER[per], t = today(), y = +t.slice(0, 4), m0 = Math.floor((+t.slice(5, 7) - 1) / n) * n - (Z.moff || 0) * n;
+    while (m0 < 0) { m0 += 12; y--; }
+    var ym = function (yy, mm) { return yy + "-" + String(mm + 1).padStart(2, "0") + "-01"; }, end = m0 + n, ey = y + Math.floor(end / 12);
+    var name = per === "year" ? String(y) : per === "month" ? MON[m0] + " " + y : per === "quarter" ? "Q" + (m0 / 3 + 1) + " " + y : MON[m0] + "–" + MON[m0 + 5] + " " + y;
+    return { per: per, from: ym(y, m0), to: ym(ey, end % 12), lbl: ", " + name, name: name };
+  }
   function mailBar() {
-    var per = MPER[Z.mper] ? Z.mper : "30", from = per === "30" ? mbSince(30) : per === "month" ? today().slice(0, 8) + "01" : today().slice(0, 5) + "01-01", lbl = MPER[per];
+    var P = mbPeriod(), per = P.per, from = P.from, to = P.to, lbl = P.lbl, inP = function (d) { return d && d >= from && d < to; };
     var mx = B.soas.filter(mbMx), sum = function (a, f) { return a.reduce(function (t, s) { return t + (Number(f(s)) || 0); }, 0); };
     var mxp = B.payouts.filter(function (d) { return String(d.provider).toLowerCase() === "maxicare"; });
-    var billed = mx.filter(function (s) { return s.released_on && s.released_on >= from; });
-    var paid = mx.filter(function (s) { return s.paid_on && s.paid_on >= from; });
-    var comm = mxp.filter(function (d) { return d.received_on >= from; });
+    var billed = mx.filter(function (s) { return inP(s.released_on); });
+    var paid = mx.filter(function (s) { return inP(s.paid_on); });
+    var comm = mxp.filter(function (d) { return inP(d.received_on); });
+    var rt = provRate("Maxicare"), expP = sum(paid, expComm);
     var open = mx.filter(function (s) { return !s.paid_on && s.stage !== "closed" && s.amount > 0; }), late = open.filter(function (s) { return flags(s).overdue > 0; });
     var tax = B.soas.filter(function (s) { return flags(s).m2307; });
     var susp = {}; B.soas.forEach(function (s) { if (flags(s).suspended) susp[mbNorm(s.account_name)] = 1; });
@@ -470,12 +513,14 @@
     var h = '<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin-bottom:10px"><b>Maxicare billing emails</b><span class="muted">From karlaluansing.maxicare@gmail.com since Jan 1, 2026 · ' +
       (MB.docs.length ? plural(MB.docs.length, "email") : "nothing yet") + (at && !isNaN(at) ? " · last checked " + e(at.toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })) : "") +
       (m.caughtUp ? " · up to date" : " · still reading older emails") + '</span>' +
-      '<span class="chips" role="group" aria-label="Period" style="margin:0 0 0 auto">' + [["30", "Last 30 days"], ["month", "This month"], ["year", "This year"]].map(function (x) {
-        return '<button class="chip" data-z1="mper" data-v="' + x[0] + '" aria-pressed="' + (per === x[0]) + '">' + x[1] + '</button>'; }).join("") + '</span></div>' +
+      '<span class="chips" role="group" aria-label="Period" style="margin:0 0 0 auto">' + [["month", "Monthly"], ["quarter", "Quarterly"], ["half", "Semi-annual"], ["year", "Whole year"]].map(function (x) {
+        return '<button class="chip" data-z1="mper" data-v="' + x[0] + '" aria-pressed="' + (per === x[0]) + '">' + x[1] + '</button>'; }).join("") +
+      '<button class="chip" data-z1="moff" data-v="1" aria-label="Earlier period">‹</button><b class="small" style="align-self:center;min-width:92px;text-align:center">' + e(P.name) + '</b>' +
+      '<button class="chip" data-z1="moff" data-v="-1" aria-label="Later period"' + ((Z.moff || 0) > 0 ? "" : " disabled") + '>›</button></span></div>' +
       '<div class="z1-flow">' +
       step(1, "Billed" + lbl, peso(bAmt), plural(billed.length, "statement") + " from Maxicare") +
       step(2, "Collected" + lbl, peso(pAmt), plural(paid.length, "SOA") + " paid" + (bAmt > 0 && pAmt <= bAmt ? " · " + Math.round(pAmt / bAmt * 100) + "% of billed" : "")) +
-      step(3, "Commission received" + lbl, peso(sum(comm, function (d) { return d.net_amount; })), (comm.length ? plural(comm.length, "payout") : "No payouts") + (last ? " · last payout received " + fmtDate(last) : "") + (due.length ? " · " + due.length + " need Karla's receipt" : "")) +
+      step(3, "Commission received" + lbl, peso(sum(comm, function (d) { return d.net_amount; })), (comm.length ? plural(comm.length, "payout") : "No payouts") + (expP > 0 ? " · " + peso(expP) + " expected on what clients paid" + (rt ? " at " + pct(rt.rate) : "") : "") + (last ? " · last payout received " + fmtDate(last) : "") + (due.length ? " · " + due.length + " need Karla's receipt" : "")) +
       step(4, "Still unpaid by clients", peso(sum(open, function (s) { return s.amount; })), plural(open.length, "SOA") + (late.length ? " · " + late.length + " overdue" : " · none overdue")) + '</div>';
     var todo = [];
     if (late.length) todo.push(['fneedon', "", "bad", plural(late.length, "overdue SOA") + " · " + peso(sum(late, function (s) { return s.amount; }))]);
@@ -574,7 +619,7 @@
     var tiles = '<div class="tiles">' +
       tile("Unpaid by clients", peso(sum(unpaid, function (s) { return s.amount; })), plural(unpaid.length, "SOA")) +
       tile("Overdue", peso(sum(overdue, function (s) { return s.amount; })), plural(overdue.length, "SOA")) +
-      tile("Commission expected", peso(sum(open.filter(function (s) { return stageIdx(s.stage) <= 3; }), function (s) { return s.commission_expected; })), "on open SOAs") +
+      rateTile(sum(open.filter(function (s) { return stageIdx(s.stage) <= 3; }), expComm)) +
       tile("Needs attention", String(need.length), "overdue, stuck or missing 2307") + '</div>';
     // only the stages that hold SOAs (or the one picked), so the row fits what there is
     var hidden = 0;
@@ -607,6 +652,11 @@
           '<td class="r num">' + peso(s.amount) + '</td><td>' + fmtDate(s.due_on) + '</td><td><span class="s ' + stageTone(s.stage) + '">' + e(stageInfo(s.stage).short) + '</span></td>' + (flagCol ? '<td>' + flagChips(s) + '</td>' : "") + '</tr>';
       }).join("") + '</tbody></table></div>' : '<div class="empty">No SOAs match these filters.</div>';
     return tiles + stages + agingHtml + '<div class="card pad">' + filters + table + '</div>';
+  }
+  function rateTile(v) {
+    var r = provRate("Maxicare"), h = r ? "on open SOAs · Maxicare at " + pct(r.rate) + (r.set ? "" : ", estimated from payouts") : "Set a commission rate to see this";
+    return '<div class="tile"><span class="k">Commission expected</span><span class="v">' + e(peso(v)) + '</span><span class="h">' + e(h) +
+      (can("billing.edit") ? ' <button class="linkbtn" data-z1="rates" style="font:inherit;color:var(--accent,inherit);text-decoration:underline;background:none;border:0;padding:0;cursor:pointer">' + (r && r.set ? "Change rate" : "Set rate") + '</button>' : "") + '</span></div>';
   }
   function tile(k, v, h) { return '<div class="tile"><span class="k">' + e(k) + '</span><span class="v">' + e(v) + '</span><span class="h">' + e(h) + '</span></div>'; }
   function stageTone(st) { return st === "closed" ? "s-off" : st === "receipt_issued" ? "s-ok" : st === "receipt_due" ? "s-need" : st === "awaiting_commission" ? "s-info" : st === "draft" ? "s-off" : "s-warn"; }
@@ -649,6 +699,10 @@
     else if (m.kind === "import") h = importModal();
     else if (m.kind === "gmail") h = gmailModal();
     else if (m.kind === "mbrcpt") h = mbModal();
+    else if (m.kind === "rates") h = '<form class="modal confirm" data-z1form="rates" role="dialog" aria-modal="true" aria-label="Commission rates">' + head("Commission rates") +
+      '<div class="mbd"><p class="small">Karla\'s commission as a percent of each SOA amount. It fills "Commission expected" on every SOA that has no rate of its own. Leave a box empty to use the estimate from payouts.</p><div class="z1-three">' +
+      PROV.map(function (p) { var set = (B.rates || {})[p], l = learnedRate(p); return fld(p, '<input class="inp" id="z1rate-' + p + '" inputmode="decimal" placeholder="' + (l != null ? "about " + pct(l) : "e.g. 10%") + '" value="' + (set != null ? Math.round(set * 10000) / 100 : "") + '" aria-label="' + p + ' commission rate in percent">'); }).join("") +
+      '</div>' + errLine() + '</div><div class="mft"><button type="button" class="btn" data-z1="close">Cancel</button><button class="btn pri" type="submit">Save rates</button></div></form>';
     else if (m.kind === "export") h = '<div class="modal z1-wide" role="dialog" aria-modal="true" aria-label="Export SOAs">' + head("Export SOAs (" + B.soas.length + ")") +
       '<div class="mbd"><p class="small">Copy this and paste it into Excel or Google Sheets.</p><pre class="z1-pre" id="z1Csv">' + e(m.csv) + '</pre></div>' +
       '<div class="mft"><button class="btn" data-z1="close">Close</button><button class="btn pri" data-z1="copycsv">Copy CSV</button></div></div>';
@@ -690,7 +744,7 @@
       kv("SOA date", fmtDate(s.released_on)) + kv("Due date", fmtDate(s.due_on)) + kv("Client paid", fmtDate(s.paid_on) + (s.paid_on ? " · " + peso(s.paid_amount) : "")) + kv("Payment ref.", e(s.payment_ref || "—")) +
       kv("Provider receipt", e(s.provider_receipt_no || "—") + (s.provider_receipt_on ? " · " + fmtDate(s.provider_receipt_on) : "")) +
       kv("CWT / 2307", s.cwt_applicable ? peso(s.cwt_amount) + " · 2307 " + (s.form_2307_on ? fmtDate(s.form_2307_on) : "missing") : "Not applicable") +
-      kv("Commission", (s.commission_rate != null ? (Math.round(s.commission_rate * 10000) / 100) + "% · " : "") + peso(s.commission_expected) + " expected" + (s.commission_amount != null ? " · " + peso(s.commission_amount) + " received" : "")) +
+      kv("Commission", (function () { var r = s.commission_rate != null ? { rate: s.commission_rate, set: true } : provRate(s.provider); return r && !(s.commission_expected != null && !s.auto_comm) ? pct(r.rate) + (s.commission_rate != null ? "" : " (" + e(s.provider) + " default)") + " · " : ""; })() + peso(expComm(s)) + " expected" + (s.commission_amount != null ? " · " + peso(s.commission_amount) + " received" : "")) +
       (s.gmail_url ? kv("Gmail", '<a href="' + e(s.gmail_url) + '" target="_blank" rel="noopener">Open the SOA email</a>') : "") +
       kv("GoHighLevel", s.ghl_link ? '<a href="' + e(s.ghl_link) + '" target="_blank" rel="noopener">Open in GHL</a>' : "—") + '</div>' +
       (s.notes ? '<p class="small"><b>Notes:</b> ' + e(s.notes) + '</p>' : "") +
@@ -878,7 +932,9 @@
       case "fstage": Z.fStage = Z.fStage === v ? "all" : v; render(); return;
       case "fneed": Z.fNeed = !Z.fNeed; render(); return;
       case "fneedon": Z.fNeed = true; Z.fStage = "all"; render(); var tb = document.querySelector(".z1-filters"); if (tb && tb.scrollIntoView) tb.scrollIntoView({ behavior: "smooth", block: "start" }); return;
-      case "mper": Z.mper = v; render(); return;
+      case "mper": Z.mper = v; Z.moff = 0; render(); return;
+      case "moff": Z.moff = Math.max(0, (Z.moff || 0) + Number(v)); render(); return;
+      case "rates": if (can("billing.edit")) openModal({ kind: "rates" }); return;
       case "fclear": Z.fStage = "all"; Z.fProv = "all"; Z.fNeed = false; Z.q = ""; render(); return;
       case "close": closeModal(); return;
       case "opensoa": openModal({ kind: "soa", id: id }); return;
@@ -928,6 +984,15 @@
     var kind = ev.target.getAttribute("data-z1form"), m = Z.modal;
     try {
       if (kind === "gmail") { gmImport(); return; }
+      if (kind === "rates") {
+        var nr = {};
+        PROV.forEach(function (p) {
+          var t = val("z1rate-" + p).replace("%", "").trim(); if (!t) return;
+          var n = Number(t); if (!(n > 0 && n < 50)) throw new Error(p + ": type a percent between 0 and 50, like 10.");
+          nr[p] = Math.round(n * 100) / 10000;
+        });
+        B.rates = nr; closeModal(); commit("Commission rates saved"); return;
+      }
       if (kind === "note") {
         var body = val("z1NoteBody"); if (!body) throw new Error("Write the follow-up or note first.");
         addEvent(m.id, document.getElementById("z1NoteKind").value, body); commit(); drawModal(); return;
@@ -1070,7 +1135,7 @@
       now: due.length ? "Preparing Karla's receipt for the " + due[0].provider + " payout (" + peso(due[0].net_amount) + ")" : waitC.length ? "Waiting for commission on " + plural(waitC.length, "SOA") : "Every payout has Karla's receipt",
       say: due.length ? "A payout needs Karla's receipt." : undefined,
       tasks: due.map(function (d) { return ("Get Karla's receipt for " + d.provider + " " + (d.reference || "") + " (" + plural(cnt(d), "SOA") + ", " + peso(d.net_amount) + " net)").replace("  ", " "); })
-        .concat(waitC.slice(0, 4).map(function (s) { return "Watch for " + s.provider + " commission on SOA " + s.soa_no + " (" + peso(s.commission_expected) + " expected)"; })),
+        .concat(waitC.slice(0, 4).map(function (s) { return "Watch for " + s.provider + " commission on SOA " + s.soa_no + " (" + peso(expComm(s)) + " expected)"; })),
       k: "Payouts with Karla's receipt", kc: B.payouts.length - due.length, kg: Math.max(1, B.payouts.length),
     };
     var items = due.map(function (d) { return { who: "sol", title: "Karla's receipt for " + d.provider + " payout", tone: "need", badge: "Karla", sub: plural(cnt(d), "SOA") + " · " + peso(d.net_amount) + " net · received " + daysBetween(d.received_on) + " d ago", path: "payout:" + d.id }; })
