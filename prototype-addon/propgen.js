@@ -566,6 +566,25 @@
     "Maxicare_Corporate_Standard Plan": "files/corp/corporate-standard-plan.pdf",
     "Maxicare_Prospective Corporate Account Form (PCAF)": "files/corp/pcaf.pdf",
   };
+  // app.ask-karla.com ships the rest of Karla's standard files in files/std (Paolo, 2026-12-01: the Prepaid proposal was left
+  // for manual attaching), so every product's files go into the Outlook draft. claude.ai keeps its own published files.
+  var STD_PATHS = {
+    "Maxicare_Prepaid Health Cards_2026_Proposal": "files/std/maxicare-prepaid-health-cards-2026-proposal.pdf",
+    "Maxicare_SME_MPlus Plan_Rated Proposal": "files/std/maxicare-sme-mplus-plan-rated-proposal.pdf",
+    "Maxicare_SME_MPlus Plan_Standard Proposal": "files/std/maxicare-sme-mplus-plan-standard-proposal.pdf",
+    "Maxicare_SME_MPlus Plan_Template": "files/std/maxicare-sme-mplus-plan-template.xlsx",
+    "Maxicare_SME_MPlus-10-19Group Plan_Standard Proposal": "files/std/maxicare-sme-mplus-10-19group-plan-standard-proposal.pdf",
+    "Maxicare_SME_MPlus-20-99Small Plan_Standard Proposal": "files/std/maxicare-sme-mplus-20-99small-plan-standard-proposal.pdf",
+    "Maxicare_SME_Starter Plan_Standard Proposal": "files/std/maxicare-sme-starter-plan-standard-proposal.pdf",
+    "Maxicare_SME_Starter Plan_Template": "files/std/maxicare-sme-starter-plan-template.xlsx",
+    "OPTION 1_Maxicare_SME_MPlus Plan_Standard Proposal": "files/std/option-1-maxicare-sme-mplus-plan-standard-proposal.pdf",
+    "OPTION 1_Maxicare_SME_MPlus Plan_Template": "files/std/option-1-maxicare-sme-mplus-plan-template.xlsx",
+    "OPTION 2_Maxicare_CORP_Primer": "files/std/option-2-maxicare-corp-primer.pdf",
+  };
+  if (window.Z1Host) Object.keys(STD_PATHS).forEach(function (k) { if (!SME_PATHS[k]) SME_PATHS[k] = STD_PATHS[k]; });
+  // The name a file goes out with: its label plus the extension of the file behind it.
+  function withExt(n, path) { var m = /(\.[a-z0-9]+)$/i.exec(String(path || "").replace(/\.b64\.txt$/, "")); return m && !/\.[a-z0-9]{2,4}$/i.test(n) ? n + m[1] : n; }
+  function std(n, extra) { var pth = SME_PATHS[n] || ""; var f = { path: pth, name: withExt(n, pth), label: n, missing: !pth }; for (var k in extra || {}) f[k] = extra[k]; return f; }
   var SME_EXT = { "Maxicare_Corporate_Standard Plan": ".pdf", "Maxicare_Corporate Set Up_Template": ".xlsx", "Maxicare_Prospective Corporate Account Form (PCAF)": ".pdf" };
   // Maxicare Corporate (Paolo, 2026-11-25), in his order
   // A file uploaded in Settings > Files and linked to an attachment slot replaces the built-in one (Paolo, 2026-11-25).
@@ -592,7 +611,7 @@
   function prepaidFiles() {
     return fromRepo([
       { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
-      { path: "", name: "Maxicare_Prepaid Health Cards_2026_Proposal", label: "Maxicare_Prepaid Health Cards_2026_Proposal", missing: true },
+      std("Maxicare_Prepaid Health Cards_2026_Proposal"),
     ]);
   }
   // Maxicare MPlus vs Corporate (Paolo, 2026-11-25), in his order. Each OPTION file has its own attachment slot
@@ -603,9 +622,9 @@
     return fromRepo([
       { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
       { path: MX_FILES[2][0], name: MX_FILES[2][1], label: "Maxicare_PCCs_and_Other_Services" },
-      { path: "", name: L[0], label: L[0], slots: [L[0], mp.prop], prefix: "OPTION 1_", missing: true },
-      { path: "", name: L[1], label: L[1], slots: [L[1], mp.tpl], prefix: "OPTION 1_", missing: true },
-      { path: "", name: L[2], label: L[2], slots: [L[2]], missing: true },
+      std(L[0], { slots: [L[0], mp.prop], prefix: "OPTION 1_" }),
+      std(L[1], { slots: [L[1], mp.tpl], prefix: "OPTION 1_" }),
+      std(L[2], { slots: [L[2]] }),
       { path: "files/corp/corporate-set-up-template.xlsx.b64.txt", b64: true, mime: X, name: L[3] + ".xlsx", label: L[3], slots: [L[3], "Maxicare_Corporate Set Up_Template"], prefix: "OPTION 2_" },
       { path: SME_PATHS["Maxicare_Corporate_Standard Plan"], name: L[4] + ".pdf", label: L[4], slots: [L[4], "Maxicare_Corporate_Standard Plan"], prefix: "OPTION 2_" },
       { path: SME_PATHS["Maxicare_Prospective Corporate Account Form (PCAF)"], name: L[5] + ".pdf", label: L[5], slots: [L[5], "Maxicare_Prospective Corporate Account Form (PCAF)"], prefix: "OPTION 2_" },
@@ -624,8 +643,8 @@
     return fromRepo([
       { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
       { path: MX_FILES[2][0], name: MX_FILES[2][1], label: "Maxicare_PCCs_and_Other_Services" },
-      { path: SME_PATHS[opt.prop] || "", name: opt.prop, label: opt.prop, missing: !SME_PATHS[opt.prop] },
-      { path: SME_PATHS[opt.tpl] || "", name: opt.tpl, label: opt.tpl, missing: !SME_PATHS[opt.tpl] },
+      std(opt.prop),
+      std(opt.tpl),
     ]);
   }
   function filesFor(co, type) { return (FILES[co + "|" + type] || []).map(function (f) { return { path: f[0], name: f[1], label: f[2] }; }); }
