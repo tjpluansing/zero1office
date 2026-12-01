@@ -6733,7 +6733,8 @@ body.z1-locked .wrap{visibility:hidden}
     "<p>Should you have any questions or need further clarification, please feel free to reach out to me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>Thank you, and I look forward to the opportunity to serve as your trusted Health Benefit Solutions Partner.</p>" + KARLA_SIGNATURE;
   // Paolo, 2026-12-01: the Starter plan is for 3-9 employees, so its email says so instead of 10-99.
-  function smeTemplate(name, opt) { var b = SME_BODY; if (opt && opt.id === "starter") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 3–9 employees"); return "<p>Dear " + e(name) + ",</p>" + b; }
+  // Paolo, 2026-12-01: MPlus Group is for 10-19 employees, so its email says so too.
+  function smeTemplate(name, opt) { var b = SME_BODY; if (opt && opt.id === "starter") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 3–9 employees"); else if (opt && opt.id === "group") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 10–19 employees"); return "<p>Dear " + e(name) + ",</p>" + b; }
   // Karla's MaxicarePlus SME email, word for word as Paolo sent it (2026-11-25); "Sir/Madam" becomes the client's name.
   var SME_BODY = "<p>Good day!</p>" +
     "<p>For your review and consideration, I am pleased to present MaxicarePlus, an HMO plan designed for Small and Medium Enterprises (SMEs) with an initial headcount of 10–99 employees.</p>" +
