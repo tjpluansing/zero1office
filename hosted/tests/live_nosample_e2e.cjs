@@ -1,7 +1,8 @@
 // LIVE shows no sample records; the DEMO keeps them. Same setup as e2e.cjs (fake Supabase on port 8765), then:
 // node hosted/tests/live_nosample_e2e.cjs
 const { chromium } = require('playwright');
-const SAMPLE = /Northpoint|Brightpath|Seaside|Quezon City|25-person clinic|212 new SMEs/i;
+// "Quezon City" alone also matches real Maxicare clinic addresses on Settings > Knowledge base, so only the sample sentence and sample leads count
+const SAMPLE = /Northpoint|Brightpath|Seaside|dental clinics in Quezon City|Pearl & Co\. Dental|Bright Smile Family Dental|25-person clinic|212 new SMEs/i;
 (async () => {
   const b = await chromium.launch();
   const p = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
