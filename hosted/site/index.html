@@ -6732,7 +6732,8 @@ body.z1-locked .wrap{visibility:hidden}
     "<li>Working File - List of ACU/PEME Providers</li></ul>" +
     "<p>Should you have any questions or need further clarification, please feel free to reach out to me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>Thank you, and I look forward to the opportunity to serve as your trusted Health Benefit Solutions Partner.</p>" + KARLA_SIGNATURE;
-  function smeTemplate(name) { return "<p>Dear " + e(name) + ",</p>" + SME_BODY; }
+  // Paolo, 2026-12-01: the Starter plan is for 3-9 employees, so its email says so instead of 10-99.
+  function smeTemplate(name, opt) { var b = SME_BODY; if (opt && opt.id === "starter") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 3–9 employees"); return "<p>Dear " + e(name) + ",</p>" + b; }
   // Karla's MaxicarePlus SME email, word for word as Paolo sent it (2026-11-25); "Sir/Madam" becomes the client's name.
   var SME_BODY = "<p>Good day!</p>" +
     "<p>For your review and consideration, I am pleased to present MaxicarePlus, an HMO plan designed for Small and Medium Enterprises (SMEs) with an initial headcount of 10–99 employees.</p>" +
@@ -6766,7 +6767,7 @@ body.z1-locked .wrap{visibility:hidden}
     "<p>Should you have any questions or need clarifications, please feel free to reach out to me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>Thank you, and I look forward to partnering with your organization.</p>" + KARLA_SIGNATURE;
   function emailTemplate(k, c, files) {
-    if (k === "mxs") return smeTemplate(c.name);
+    if (k === "mxs") return smeTemplate(c.name, c.opt);
     if (k === "mxc") return corpTemplate(c.name);
     if (k === "mxp") return prepaidTemplate(c.name);
     if (k === "mxv") return mvcTemplate(c.name);
@@ -6853,7 +6854,7 @@ body.z1-locked .wrap{visibility:hidden}
   }
 
   function smeChecks(o, add, out) {
-    var c = o.c, mvc = o.kind === "mxv", corp = o.kind === "mxc" || mvc, pre = o.kind === "mxp", tOk = o.email === (pre ? prepaidTemplate(c.name) : mvc ? mvcTemplate(c.name) : corp ? corpTemplate(c.name) : smeTemplate(c.name)), tName = pre ? "Karla's Maxicare Prepaid template" : mvc ? "Karla's MPlus vs Corporate template" : corp ? "Karla's Maxicare Corporate template" : "Karla's MaxicarePlus SME template";
+    var c = o.c, mvc = o.kind === "mxv", corp = o.kind === "mxc" || mvc, pre = o.kind === "mxp", tOk = o.email === (pre ? prepaidTemplate(c.name) : mvc ? mvcTemplate(c.name) : corp ? corpTemplate(c.name) : smeTemplate(c.name, c.opt)), tName = pre ? "Karla's Maxicare Prepaid template" : mvc ? "Karla's MPlus vs Corporate template" : corp ? "Karla's Maxicare Corporate template" : "Karla's MaxicarePlus SME template";
     if (pre) add("ok", "Maxicare Prepaid Health Cards (LifesavER and PRIMA) for " + c.name + ".");
     else if (corp) add(c.org ? "ok" : "fail", c.org ? "Company: " + c.org + "." : "No company name.");
     else add(c.opt ? "ok" : "fail", c.opt ? "Plan option: " + c.opt.n + (c.org ? ", for " + c.org : "") + "." : "No plan option picked.");
