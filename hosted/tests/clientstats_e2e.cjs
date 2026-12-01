@@ -74,6 +74,22 @@ const { chromium } = require('playwright');
   const saved = await p.evaluate(() => window.__fakeState.docs['meta/clienttypes']);
   ok(saved && saved.map && saved.map['maxicare#9700000102'] === 'Family', 'account type saved to meta/clienttypes');
   ok(!(await p.evaluate(() => JSON.stringify(CLIENTS))).match(/@/), 'no email addresses in Client stats');
+  // per company and per product (Paolo, 2026-12-01): companies from Settings > Companies, products as in Billing & SOA
+  await p.click('[data-cs="types"]'); // close Fix account types
+  t = await view();
+  const coChips = await p.evaluate(() => [...document.querySelectorAll('[data-ex="clco"]')].map(b => b.dataset.v).join(','));
+  ok(/Oona/.test(coChips) && /PhilPlans/.test(coChips) && /^all,/.test(coChips), 'company options come from Settings > Companies: ' + coChips);
+  await p.click('[data-ex="clco"][data-v="Maxicare"]');
+  const ppChips = await p.evaluate(() => [...document.querySelectorAll('[data-ex="clpp"]')].map(b => b.dataset.v).join(','));
+  ok(/LifesavER/.test(ppChips) && /PRIMA/.test(ppChips) && /Corporate/.test(ppChips) && !/Teachers/.test(ppChips), 'Maxicare products: ' + ppChips);
+  await p.click('[data-ex="clpp"][data-v="SME"]');
+  t = await p.evaluate(() => document.querySelector('#content').innerText);
+  ok(/Maxicare · SME · Whole year/i.test(t) && /SAMPLE SOURCE PH OPC/.test(t) && !/JUANA DELA CRUZ/.test(t), 'Maxicare SME shows only the SME account');
+  await p.click('[data-ex="clco"][data-v="IMS"]');
+  const ims = await p.evaluate(() => [...document.querySelectorAll('[data-ex="clpp"]')].map(b => b.dataset.v).join(','));
+  t = await p.evaluate(() => document.querySelector('#content').innerText);
+  ok(/Teachers/.test(ims) && /Government Offices/.test(ims) && /No accounts match these filters/.test(t), 'IMS lists Teachers and Government Offices, and has no accounts yet');
+  await p.click('[data-ex="clco"][data-v="all"]');
 
   // demo keeps its sample accounts
   console.log('ERRORS', JSON.stringify(errs));

@@ -211,6 +211,8 @@
   function keepDraft(co) { Z.rdraft = Z.rdraft || {}; var d = Z.rdraft[co] = {}; prods(co).forEach(function (p) { var el = document.getElementById(rateId(p)); if (el && el.tagName === "INPUT") d[p] = el.value; }); }
   /** Company choices for the SOA and payout forms, keeping an older value that is no longer in Settings. */
   function provOpts(cur) { var a = companies(); if (cur && a.indexOf(cur) < 0) a.push(cur); return a; }
+  // Client stats lists the same companies and products (Paolo, 2026-12-01: "Under Client Stats. Give options to see per company and per product.")
+  window.Z1Billing = { companies: companies, prodsOf: function (co) { return prods(co); } };
   function rateId(p) { return "z1rate-" + String(p).replace(/[^A-Za-z0-9]+/g, "_"); }
   /** The SOA's product: what was typed on it, else the account type from Client stats (Corporate, SME, ...). */
   var TYPEMAP = { t: 0, m: {} };

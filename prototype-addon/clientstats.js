@@ -56,6 +56,16 @@
   }
   function tracker() { try { var B = JSON.parse(localStorage.getItem("zero1office-billing:v1") || "null"); return B && Array.isArray(B.soas) ? B.soas : []; } catch (err) { return []; } }
   function provOf(co) { var p = (typeof PROVIDERS !== "undefined" ? PROVIDERS : []).filter(function (x) { return String(x[0]).toLowerCase() === String(co || "").toLowerCase(); })[0]; return p ? [p[0], p[1]] : [co || "Maxicare", "HMO"]; }
+  /** The account's product at its company, the same list as Billing & SOA's commission rates: a plan named on the
+      bills (LifesavER, PRIMA, an added product) wins, else the account type (Corporate, SME, ...). */
+  function ppFor(co, type, plans) {
+    var P = window.Z1Billing && window.Z1Billing.prodsOf ? window.Z1Billing.prodsOf(co) || [] : [];
+    var txt = " " + plans.join(" ").toLowerCase().replace(/[^a-z0-9]+/g, " ") + " ";
+    var L = P.slice().sort(function (a, b) { return b.length - a.length; });
+    for (var i = 0; i < L.length; i++) { var w = " " + L[i].toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " "; if (w.trim() && txt.indexOf(w) > -1) return L[i]; }
+    if (type === "Government" && P.indexOf("Government Offices") > -1) return "Government Offices";
+    return type || "Other";
+  }
   var NO_DATE = { toLocaleDateString: function () { return "Not in the emails"; } };
 
   /** Builds one row per account (Client stats' CLIENTS shape) from the synced emails and the tracker. */
@@ -109,7 +119,7 @@
       var key = k, type = CS.types[key] || guessType(name, desk, lives), pv = provOf(top.co);
       var plans = bdx && bdx.plans ? Object.keys(bdx.plans).sort(function (a, b) { return bdx.plans[b] - bdx.plans[a]; }) : [];
       var plan = (plans.length ? plans.slice(0, 2).join(", ") + (plans.length > 2 ? " +" + (plans.length - 2) : "") : "") || (f ? modeName(f) + " billing" : "From billing");
-      out.push({ n: name, type: type, co: pv[0], prod: pv[1], plan: plan, m: lives, prem: prem, ren: renD || NO_DATE, days: days, use: null,
+      out.push({ n: name, type: type, co: pv[0], prod: pv[1], pp: ppFor(pv[0], type, plans), plan: plan, m: lives, prem: prem, ren: renD || NO_DATE, days: days, use: null,
         g: days >= -60 && days <= 60 ? "renew" : "ok", key: key, acct: top.acct, bills: L.length, est: est, mode: f ? modeName(f) : (bdx && bdx.mode) || "", guessed: !CS.types[key], desk: desk, lastBill: top.on });
     });
     CLIENTS.length = 0; out.forEach(function (c) { CLIENTS.push(c); });
