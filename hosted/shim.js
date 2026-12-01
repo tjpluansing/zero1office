@@ -9,6 +9,7 @@
      ls/<key>/..., so everyone sees the same SOAs, renewals, lists and HR records
    - claude.use("sample") -> the z1-ai server function: Claude, ChatGPT or Gemini, picked in Settings > AI brain
    - mcp and dictation are not here yet (phase 3): use() resolves null and the app says so.
+   - Z1Host.outlook -> the z1-outlook server function: Outlook drafts in karla@ with the files attached (Proposal generator)
    The app's own <script> tags are turned off by build.sh (type="text/z1-app") and run here once ready.
    DEMO | LIVE: visitors who aren't signed in land on a demo with sample records held in the tab's memory (no database
    calls, no reading of real browser storage). LIVE opens sign-in. Super Admins pick the demo's pages, or turn it off,
@@ -767,6 +768,35 @@
       if (r.error) return (r.error.context && r.error.context.json ? r.error.context.json() : Promise.resolve({})).then(function (b) { throw { message: (b && b.error) || "The search failed. Try again." }; }, function () { throw { message: "The search failed. Try again." }; });
       return { payload: r.data };
     });
+  };
+
+  /* ---------- Outlook drafts with files attached, through the z1-outlook server function (Paolo, 2026-12-01) ----------
+     Proposal generator: make the draft in karla@ask-karla.com, then add each file one at a time (files over 3 MB go up
+     in parts through an Outlook upload session). Drafts only: nothing is ever sent from here. */
+  function olCall(body) {
+    if (H.demo) return Promise.reject({ message: "Outlook drafts aren't available in the demo. Click LIVE and sign in." });
+    return H.sb.functions.invoke("z1-outlook", { body: body }).then(function (r) {
+      if (r.error) return (r.error.context && r.error.context.json ? r.error.context.json() : Promise.resolve({})).then(function (b) { throw { status: r.error.context && r.error.context.status, message: (b && b.error) || "Outlook didn't answer." }; }, function () { throw { status: r.error.context && r.error.context.status, message: "Outlook didn't answer. Is z1-outlook deployed?" }; });
+      return r.data;
+    });
+  }
+  function blobB64(blob) {
+    return new Promise(function (ok, no) { var fr = new FileReader(); fr.onload = function () { var u = String(fr.result); ok(u.slice(u.indexOf(",") + 1)); }; fr.onerror = no; fr.readAsDataURL(blob); });
+  }
+  var OL_SMALL = 3 * 1024 * 1024, OL_PART = 3 * 1024 * 1024; // a part under Outlook's 4 MB limit, a multiple of 3 for base64
+  H.outlook = {
+    create: function (m) { return olCall({ action: "create", to: m.to, cc: m.cc || "", subject: m.subject, html: m.html }); },
+    attach: function (id, f) { // f: {name, type, blob, inline, cid}
+      var type = f.type || (f.blob && f.blob.type) || "application/octet-stream";
+      if (f.blob.size <= OL_SMALL) return blobB64(f.blob).then(function (c) { return olCall({ action: "attach", id: id, name: f.name, type: type, b64: c, inline: !!f.inline, cid: f.cid || "" }); });
+      return olCall({ action: "upload", id: id, name: f.name, type: type, size: f.blob.size }).then(function (s) {
+        var chain = Promise.resolve();
+        for (var at = 0; at < f.blob.size; at += OL_PART) (function (a) {
+          chain = chain.then(function () { return blobB64(f.blob.slice(a, a + OL_PART)); }).then(function (c) { return olCall({ action: "chunk", uploadUrl: s.uploadUrl, start: a, size: f.blob.size, b64: c }); });
+        })(at);
+        return chain;
+      });
+    },
   };
 
   /* ---------- admin actions for Settings > Users ---------- */
