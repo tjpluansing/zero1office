@@ -4667,7 +4667,7 @@ body.z1-locked .wrap{visibility:hidden}
   window.Z1Auth = { me: function () { return me; }, set: setMe, renderMe: renderMe, key: AUTH_KEY };
 
   /* ---------- 2. SOA tracker data ---------- */
-  var PROV = ["Maxicare", "Medicard", "Intellicare", "IMS", "KHL", "FWD"];
+  var PROV = ["Maxicare", "Medicard", "Intellicare", "Pacific Cross", "IMS", "KHL", "FWD"];
   var STAGES = [
     { id: "draft", label: "Pending", short: "Pending", next: "Add the release date once the SOA goes to the client" },
     { id: "awaiting_payment", label: "SOA released, awaiting client payment", short: "Awaiting payment", next: "Follow up the client for payment" },
@@ -4733,14 +4733,14 @@ body.z1-locked .wrap{visibility:hidden}
   }
   function restage() { B.soas.forEach(function (s) { var st = computeStage(s); if (st !== s.stage) { s.stage = st; s.stage_changed_at = new Date().toISOString(); addEvent(s.id, "stage", stageInfo(st).label); } }); }
   function blank() {
-    return { id: "s" + Date.now(), soa_no: "", provider: "Maxicare", account_name: "", product: null, coverage_period: null, amount: 0, released_on: null, due_on: null,
+    return { id: "s" + Date.now(), soa_no: "", provider: (Z && Z.co) || "Maxicare", account_name: "", product: null, coverage_period: null, amount: 0, released_on: null, due_on: null,
       paid_on: null, paid_amount: null, payment_ref: null, provider_receipt_no: null, provider_receipt_on: null, cwt_applicable: false, cwt_amount: null,
       form_2307_on: null, commission_rate: null, commission_expected: null, auto_comm: false, disbursement_id: null, commission_amount: null,
       closed_on: null, ghl_link: null, notes: null, stage: "draft", stage_changed_at: new Date().toISOString() };
   }
   function commit(msg) { LR = {}; store(DATA_KEY, B); if (msg) say(msg); render(); pushLive(); }
   /** Commission rates. Paolo, 2026-12-01: "Expected commissions is not updating." SOAs from the emails carry no
-      rate, so each provider has a default rate Karla can set (B.rates). Until she does, the rate is estimated from
+      rate, so each company has rates Karla can set (CFG.rates, below). Until she does, the rate is estimated from
       the payouts already tied to SOAs: commission lines ÷ the amounts of the SOAs they pay. */
   var LR = {};
   function learnedRate(prov) {
@@ -4761,16 +4761,43 @@ body.z1-locked .wrap{visibility:hidden}
     var r = a > 0 ? c / a : 0;
     return r > 0 && r < 0.5 ? Math.round(r * 10000) / 10000 : null;
   }
-  function provRate(prov) {
-    var set = (B.rates || {})[prov];
-    if (set != null) return { rate: set, set: true };
+  /* Billing settings shared by everyone (db doc meta/billingcfg, else this browser): commission rates per company and
+     product, and the mailbox each company's dashboard reads. Paolo, 2026-12-01: "List Maxicare Products as they have
+     different rates. Do the same for the HMO other companies. Make Maxicare Corporate have options: 7%, 6% & 5%." */
+  var CFG = B.cfg || { rates: {}, mail: {} }, CFGDB = null;
+  if (B.rates && !B.cfg) { Object.keys(B.rates).forEach(function (p) { CFG.rates[p] = { _all: B.rates[p] }; }); } // PR #43's one rate per company
+  function cfgClean(d) { return { rates: (d && d.rates) || {}, mail: (d && d.mail) || {} }; }
+  function cfgSave(next, msg) {
+    CFG = cfgClean(next); B.cfg = CFG; LR = {}; store(DATA_KEY, B);
+    if (CFGDB) CFGDB.doc("meta/billingcfg").set(CFG).then(function () { say(msg); }, function (err) { say("Couldn't save for everyone: " + ((err && err.message) || "database error")); });
+    else say(msg);
+    render();
+  }
+  var CORP_OPTS = [0.07, 0.06, 0.05];
+  function prods() { var a = typeof ACC_TYPES !== "undefined" && ACC_TYPES.length ? ACC_TYPES.slice() : ["Prepaid", "Individual", "Family", "SME", "Corporate", "Groups", "Teachers", "Government Offices"]; return a.filter(function (x) { return x !== "Personnel"; }); }
+  /** The SOA's product: what was typed on it, else the account type from Client stats (Corporate, SME, ...). */
+  var TYPEMAP = { t: 0, m: {} };
+  function productOf(s) {
+    var P = prods(), typed = String(s.product || "").toLowerCase();
+    for (var i = 0; i < P.length; i++) if (typed && typed.indexOf(P[i].toLowerCase()) > -1) return P[i];
+    if (Date.now() - TYPEMAP.t > 5000) {
+      TYPEMAP = { t: Date.now(), m: {} };
+      try { (window.Z1ClientStats && window.Z1ClientStats.build ? window.Z1ClientStats.build() || [] : []).forEach(function (c) { if (c && c.n && c.type) TYPEMAP.m[mbNorm(c.n)] = c.type; }); } catch (err) { /* Client stats is optional */ }
+    }
+    return TYPEMAP.m[mbNorm(s.account_name)] || null;
+  }
+  function provRate(prov, product) {
+    var R = CFG.rates[prov] || {};
+    if (product && R[product] != null) return { rate: R[product], set: true, product: product };
+    if (R._all != null) return { rate: R._all, set: true };
     var l = learnedRate(prov); return l != null ? { rate: l, set: false } : null;
   }
+  function ratesSet(prov) { return Object.keys(CFG.rates[prov] || {}).length; }
   function pct(r) { return (Math.round(r * 10000) / 100) + "%"; }
-  /** What the SOA should earn: a typed amount wins, then the SOA's own rate, then the provider's default rate. */
+  /** What the SOA should earn: a typed amount wins, then the SOA's own rate, then the company's rate for its product. */
   function expComm(s) {
     if (s.commission_expected != null && !s.auto_comm) return s.commission_expected;
-    var r = s.commission_rate != null ? s.commission_rate : (provRate(s.provider) || {}).rate;
+    var r = s.commission_rate != null ? s.commission_rate : (provRate(s.provider, productOf(s)) || {}).rate;
     return r != null ? Math.round((Number(s.amount) || 0) * r * 100) / 100 : Number(s.commission_expected) || 0;
   }
 
@@ -5062,6 +5089,10 @@ body.z1-locked .wrap{visibility:hidden}
           MB.docs = (q.docs || []).map(function (x) { return typeof x.data === "function" ? x.data() : x.data; }).filter(Boolean);
           MB.on = MB.on || MB.docs.length > 0; mbSoon();
         }, function () { /* no billing emails here */ });
+        CFGDB = db;
+        db.doc("meta/billingcfg").onSnapshot(function (x) {
+          if (x && x.exists) { CFG = cfgClean(typeof x.data === "function" ? x.data() : x.data); B.cfg = CFG; LR = {}; if (S.view === "billing") render(); }
+        }, function () { /* optional */ });
         db.doc("meta/mailsync").onSnapshot(function (x) {
           MB.meta = x && x.exists ? (typeof x.data === "function" ? x.data() : x.data) : null;
           if (MB.meta) MB.on = true; if (S.view === "billing") render();
@@ -5084,33 +5115,52 @@ body.z1-locked .wrap{visibility:hidden}
     var name = per === "year" ? String(y) : per === "month" ? MON[m0] + " " + y : per === "quarter" ? "Q" + (m0 / 3 + 1) + " " + y : MON[m0] + "–" + MON[m0 + 5] + " " + y;
     return { per: per, from: ym(y, m0), to: ym(ey, end % 12), lbl: ", " + name, name: name };
   }
-  function mailBar() {
+  function coOf(x) { return String(x.provider).toLowerCase() === String(Z.co).toLowerCase(); }
+  function mailsOf(co) { return (CFG.mail[co] || []).map(function (m) { return m.email; }).filter(Boolean); }
+  /** Paolo, 2026-12-01: "Create the same dashboards for each company and add a button to 'add email'... No sample data
+      for company dashboards without email." Maxicare reads Karla's Maxicare Gmail; the others read the mailbox added here. */
+  function coBar() {
+    var co = Z.co, mails = mailsOf(co), isMx = co === "Maxicare";
+    var docs = MB.docs.filter(function (d) { return String(d.provider || "Maxicare").toLowerCase() === co.toLowerCase(); });
+    if (isMx) return MB.on ? mailBar(co) : gmailBar();
+    if (docs.length) return mailBar(co);
+    var add = can("billing.edit") ? '<button class="btn sm pri" data-z1="addmail">Add email</button>' : "";
+    if (!mails.length) return '<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><b>' + e(co) + ' billing emails</b>' +
+      '<p class="small muted" style="margin:4px 0 0">No email connected for ' + e(co) + ' yet. Add the mailbox ' + e(co) + ' sends its billing statements, receipts and commission payouts to, and this dashboard fills from it the same way Maxicare\'s does.</p></div>' + add + '</div></div>';
+    return '<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><b>' + e(co) + ' billing emails</b>' +
+      '<p class="small muted" style="margin:4px 0 0">Reading from ' + e(mails.join(", ")) + ' · waiting for the first email. Nothing shows here until real ' + e(co) + ' emails come in.</p>' +
+      '<p class="small" style="margin:6px 0 0"><b>To switch it on (Paolo):</b> 1. Send Claude one example of each ' + e(co) + ' email (billing statement, official receipt, commission payout) so the app learns to read them. 2. Open script.google.com signed in as ' + e(mails[0]) + ', paste the same Code.gs as the Maxicare Gmail and run setup.</p></div>' +
+      (can("billing.edit") ? '<button class="btn sm" data-z1="addmail">Emails</button>' : "") + '</div></div>';
+  }
+  function mailBar(co) {
+    co = co || "Maxicare";
     var P = mbPeriod(), per = P.per, from = P.from, to = P.to, lbl = P.lbl, inP = function (d) { return d && d >= from && d < to; };
-    var mx = B.soas.filter(mbMx), sum = function (a, f) { return a.reduce(function (t, s) { return t + (Number(f(s)) || 0); }, 0); };
-    var mxp = B.payouts.filter(function (d) { return String(d.provider).toLowerCase() === "maxicare"; });
+    var mx = B.soas.filter(coOf), sum = function (a, f) { return a.reduce(function (t, s) { return t + (Number(f(s)) || 0); }, 0); };
+    var mxp = B.payouts.filter(coOf), isMx = co === "Maxicare";
+    var cdocs = MB.docs.filter(function (d) { return String(d.provider || "Maxicare").toLowerCase() === co.toLowerCase(); });
     var billed = mx.filter(function (s) { return inP(s.released_on); });
     var paid = mx.filter(function (s) { return inP(s.paid_on); });
     var comm = mxp.filter(function (d) { return inP(d.received_on); });
-    var rt = provRate("Maxicare"), expP = sum(paid, expComm);
+    var rt = provRate(co), expP = sum(paid, expComm);
     var open = mx.filter(function (s) { return !s.paid_on && s.stage !== "closed" && s.amount > 0; }), late = open.filter(function (s) { return flags(s).overdue > 0; });
-    var tax = B.soas.filter(function (s) { return flags(s).m2307; });
-    var susp = {}; B.soas.forEach(function (s) { if (flags(s).suspended) susp[mbNorm(s.account_name)] = 1; });
+    var tax = mx.filter(function (s) { return flags(s).m2307; });
+    var susp = {}; mx.forEach(function (s) { if (flags(s).suspended) susp[mbNorm(s.account_name)] = 1; });
     var due = mxp.filter(function (d) { return !d.receipt_no; }), loose = 0;
     /* Paolo, 2026-12-01: a ₱0 commission looked broken while Maxicare paused payouts, so the tile names the last one. */
     var last = mxp.reduce(function (t, d) { return d.received_on && d.received_on > t ? d.received_on : t; }, "");
     mxp.forEach(function (d) { (d.lines || []).forEach(function (l) { if (!l.soa_ids && !d.receipt_no) loose++; }); });
-    var m = MB.meta || {}, at = m.at ? new Date(m.at) : null, un = MB.unmatched.length;
+    var m = (isMx && MB.meta) || {}, at = m.at ? new Date(m.at) : null, un = isMx ? MB.unmatched.length : 0, src = (isMx ? ["karlaluansing.maxicare@gmail.com"] : []).concat(mailsOf(co));
     var bAmt = sum(billed, function (s) { return s.amount; }), pAmt = sum(paid, function (s) { return s.paid_amount; });
     var step = function (n, k, v, h) { return '<div class="tile z1-fstep"><span class="z1-fno" aria-hidden="true">' + n + '</span><span class="k">' + e(k) + '</span><span class="v">' + e(v) + '</span><span class="h">' + e(h) + '</span></div>'; };
-    var h = '<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin-bottom:10px"><b>Maxicare billing emails</b><span class="muted">From karlaluansing.maxicare@gmail.com since Jan 1, 2026 · ' +
-      (MB.docs.length ? plural(MB.docs.length, "email") : "nothing yet") + (at && !isNaN(at) ? " · last checked " + e(at.toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })) : "") +
-      (m.caughtUp ? " · up to date" : " · still reading older emails") + '</span>' +
+    var h = '<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;margin-bottom:10px"><b>' + e(co) + ' billing emails</b><span class="muted">From ' + e(src.join(", ")) + ' since Jan 1, 2026 · ' +
+      (cdocs.length ? plural(cdocs.length, "email") : "nothing yet") + (at && !isNaN(at) ? " · last checked " + e(at.toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })) : "") +
+      (isMx ? (m.caughtUp ? " · up to date" : " · still reading older emails") : "") + '</span>' + (can("billing.edit") ? '<button class="btn sm" data-z1="addmail">' + (isMx ? "Add email" : "Emails") + '</button>' : "") +
       '<span class="chips" role="group" aria-label="Period" style="margin:0 0 0 auto">' + [["month", "Monthly"], ["quarter", "Quarterly"], ["half", "Semi-annual"], ["year", "Whole year"]].map(function (x) {
         return '<button class="chip" data-z1="mper" data-v="' + x[0] + '" aria-pressed="' + (per === x[0]) + '">' + x[1] + '</button>'; }).join("") +
       '<button class="chip" data-z1="moff" data-v="1" aria-label="Earlier period">‹</button><b class="small" style="align-self:center;min-width:92px;text-align:center">' + e(P.name) + '</b>' +
       '<button class="chip" data-z1="moff" data-v="-1" aria-label="Later period"' + ((Z.moff || 0) > 0 ? "" : " disabled") + '>›</button></span></div>' +
       '<div class="z1-flow">' +
-      step(1, "Billed" + lbl, peso(bAmt), plural(billed.length, "statement") + " from Maxicare") +
+      step(1, "Billed" + lbl, peso(bAmt), plural(billed.length, "statement") + " from " + co) +
       step(2, "Collected" + lbl, peso(pAmt), plural(paid.length, "SOA") + " paid" + (bAmt > 0 && pAmt <= bAmt ? " · " + Math.round(pAmt / bAmt * 100) + "% of billed" : "")) +
       step(3, "Commission received" + lbl, peso(sum(comm, function (d) { return d.net_amount; })), (comm.length ? plural(comm.length, "payout") : "No payouts") + (expP > 0 ? " · " + peso(expP) + " expected on what clients paid" + (rt ? " at " + pct(rt.rate) : "") : "") + (last ? " · last payout received " + fmtDate(last) : "") + (due.length ? " · " + due.length + " need Karla's receipt" : "")) +
       step(4, "Still unpaid by clients", peso(sum(open, function (s) { return s.amount; })), plural(open.length, "SOA") + (late.length ? " · " + late.length + " overdue" : " · none overdue")) + '</div>';
@@ -5120,7 +5170,7 @@ body.z1-locked .wrap{visibility:hidden}
     if (un && can("billing.edit")) todo.push(["mbrcpt", "", "warn", "Match " + plural(un, "receipt")]);
     if (tax.length) todo.push(['fneedon', "", "warn", "2307 to collect: " + plural(tax.length, "SOA") + " · " + peso(sum(tax, function (s) { return s.cwt_amount; }))]);
     if (loose) todo.push(["gopayouts", "", "warn", plural(loose, "commission line") + " to link"]);
-    if (due.length) todo.push(["gopayouts", "", "need", plural(due.length, "receipt") + " Karla owes Maxicare"]);
+    if (due.length) todo.push(["gopayouts", "", "need", plural(due.length, "receipt") + " Karla owes " + co]);
     h += '<div class="z1-todo"><span class="small muted">' + (todo.length ? "Needs action:" : "Nothing from the emails needs action.") + '</span>' + todo.map(function (t) {
       return '<button class="z1-act z1-act-' + t[2] + '" data-z1="' + t[0] + '">' + e(t[3]) + '</button>'; }).join("") + '</div>';
     return h + monthChart(mx, mxp) + '</div>';
@@ -5184,7 +5234,7 @@ body.z1-locked .wrap{visibility:hidden}
   }
 
   /* ---------- page state ---------- */
-  var Z = { tab: "soas", fStage: "all", fProv: "all", fNeed: false, q: "", modal: null, err: "", step: null };
+  var Z = { tab: "soas", co: "Maxicare", fStage: "all", fProv: "all", fNeed: false, q: "", modal: null, err: "", step: null };
 
   function needCount() { return B.soas.filter(function (s) { return s.stage !== "closed" && flags(s).need; }).length + B.payouts.filter(function (d) { return !d.receipt_no; }).length; }
 
@@ -5194,16 +5244,20 @@ body.z1-locked .wrap{visibility:hidden}
     var btns = "";
     if (Z.tab === "soas") {
       if (can("billing.export")) btns += '<button class="btn sm" data-z1="export">Export CSV</button>';
-      if (can("billing.create")) btns += (MB.on ? "" : '<button class="btn sm" data-z1="gmail">Find SOAs in Gmail</button>') + '<button class="btn sm" data-z1="import">Import CSV</button><button class="btn sm pri" data-z1="newsoa">Add SOA</button>';
+      if (can("billing.create")) btns += (MB.on || Z.co !== "Maxicare" ? "" : '<button class="btn sm" data-z1="gmail">Find SOAs in Gmail</button>') + '<button class="btn sm" data-z1="import">Import CSV</button><button class="btn sm pri" data-z1="newsoa">Add SOA</button>';
     } else if (can("billing.create")) btns += '<button class="btn sm pri" data-z1="newpayout">Record payout</button>';
-    var tabs = '<div class="chips"><button class="chip" data-z1="tab" data-v="soas" aria-pressed="' + (Z.tab === "soas") + '">SOAs (' + B.soas.length + ')</button>' +
-      '<button class="chip" data-z1="tab" data-v="payouts" aria-pressed="' + (Z.tab === "payouts") + '">Payouts and Karla\'s receipts (' + B.payouts.length + ')</button></div>';
-    return '<div class="ph"><div><h2>Billing & SOA</h2><p>Every SOA from release to client payment, provider receipt, 2307, commission and Karla\'s receipt. Kept in this browser.</p></div><div class="actions">' + btns + '</div></div>' +
-      (Z.tab === "soas" ? (MB.on ? mailBar() : gmailBar()) : "") + tabs + (Z.tab === "soas" ? soaList() : payoutList());
+    var tabs = '<div class="chips"><button class="chip" data-z1="tab" data-v="soas" aria-pressed="' + (Z.tab === "soas") + '">SOAs (' + B.soas.filter(coOf).length + ')</button>' +
+      '<button class="chip" data-z1="tab" data-v="payouts" aria-pressed="' + (Z.tab === "payouts") + '">Payouts and Karla\'s receipts (' + B.payouts.filter(coOf).length + ')</button></div>';
+    var cos = '<div class="chips" role="group" aria-label="Company" style="margin-bottom:10px">' + PROV.map(function (p) {
+      var n = B.soas.filter(function (s) { return String(s.provider).toLowerCase() === p.toLowerCase(); }).length;
+      return '<button class="chip" data-z1="co" data-v="' + e(p) + '" aria-pressed="' + (Z.co === p) + '">' + e(p) + (n ? " (" + n + ")" : "") + '</button>'; }).join("") + '</div>';
+    return '<div class="ph"><div><h2>Billing & SOA</h2><p>Every SOA from release to client payment, provider receipt, 2307, commission and Karla\'s receipt, one dashboard per company.</p></div><div class="actions">' + btns + '</div></div>' +
+      cos + (Z.tab === "soas" ? coBar() : "") + tabs + (Z.tab === "soas" ? soaList() : payoutList());
   }
 
   function soaList() {
-    var open = B.soas.filter(function (s) { return s.stage !== "closed"; });
+    var SO = B.soas.filter(coOf); // this company only (Paolo, 2026-12-01: a dashboard per company)
+    var open = SO.filter(function (s) { return s.stage !== "closed"; });
     var unpaid = open.filter(function (s) { return s.stage === "awaiting_payment"; });
     var overdue = unpaid.filter(function (s) { return flags(s).overdue > 0; });
     var need = open.filter(function (s) { return flags(s).need; });
@@ -5216,39 +5270,38 @@ body.z1-locked .wrap{visibility:hidden}
     // only the stages that hold SOAs (or the one picked), so the row fits what there is
     var hidden = 0;
     var stages = '<div class="z1-stages">' + STAGES.map(function (st) {
-      var rows = B.soas.filter(function (s) { return s.stage === st.id; });
-      if (!rows.length && Z.fStage !== st.id && B.soas.length) { hidden++; return ""; }
+      var rows = SO.filter(function (s) { return s.stage === st.id; });
+      if (!rows.length && Z.fStage !== st.id && SO.length) { hidden++; return ""; }
       return '<button class="z1-stage" data-z1="fstage" data-v="' + st.id + '" aria-pressed="' + (Z.fStage === st.id) + '"><span class="k">' + e(st.short) + '</span><span class="v">' + rows.length + '</span><span class="h">' + peso(sum(rows, function (s) { return s.amount; })) + '</span></button>';
     }).join("") + '</div>' + (hidden ? '<p class="muted small" style="margin:-6px 0 12px">' + plural(hidden, "empty stage") + ' hidden.</p>' : "");
     var buckets = [0, 0, 0, 0, 0], bAmt = [0, 0, 0, 0, 0];
-    B.soas.forEach(function (s) { var b = aging(s); if (b != null) { buckets[b]++; bAmt[b] += s.amount; } });
+    SO.forEach(function (s) { var b = aging(s); if (b != null) { buckets[b]++; bAmt[b] += s.amount; } });
     var maxA = Math.max.apply(null, bAmt.concat([1]));
     var agingHtml = !buckets.some(Boolean) ? "" : '<div class="card pad" style="margin-bottom:12px"><div class="secth">Unpaid SOAs by days past due</div><div class="stack" style="gap:6px">' +
       AGING.map(function (lbl, i) { if (!buckets[i]) return ""; return '<div style="display:grid;grid-template-columns:110px minmax(0,1fr) 140px;gap:10px;align-items:center;font-size:12.5px"><span>' + lbl + '</span><div class="bar"><i style="width:' + Math.round(bAmt[i] / maxA * 100) + '%"></i></div><span class="num" style="text-align:right">' + peso(bAmt[i]) + ' · ' + buckets[i] + '</span></div>'; }).join("") + '</div></div>';
-    var rows = B.soas.filter(function (s) {
+    var rows = SO.filter(function (s) {
       if (Z.fStage !== "all" && s.stage !== Z.fStage) return false;
-      if (Z.fProv !== "all" && s.provider !== Z.fProv) return false;
       if (Z.fNeed && !(s.stage !== "closed" && flags(s).need)) return false;
       if (Z.q) { var q = Z.q.toLowerCase(); if ((s.soa_no + " " + s.account_name + " " + s.provider).toLowerCase().indexOf(q) < 0) return false; }
       return true;
     }).sort(function (a, b) { return stageIdx(a.stage) - stageIdx(b.stage) || (a.due_on || "").localeCompare(b.due_on || ""); });
     var filters = '<div class="z1-filters"><input class="inp" id="z1Q" data-z1f="q" placeholder="Search SOA no. or account" value="' + e(Z.q) + '" aria-label="Search SOAs">' +
-      '<select class="inp" data-z1f="prov" aria-label="Provider"><option value="all">All providers</option>' + PROV.map(function (p) { return '<option' + (Z.fProv === p ? " selected" : "") + '>' + p + '</option>'; }).join("") + '</select>' +
       '<select class="inp" data-z1f="stage" aria-label="Stage"><option value="all">All stages</option>' + STAGES.map(function (st) { return '<option value="' + st.id + '"' + (Z.fStage === st.id ? " selected" : "") + '>' + e(st.short) + '</option>'; }).join("") + '</select>' +
       '<button class="chip" data-z1="fneed" aria-pressed="' + Z.fNeed + '">Needs attention only</button>' +
-      (Z.fStage !== "all" || Z.fProv !== "all" || Z.fNeed || Z.q ? '<button class="btn sm" data-z1="fclear">Clear filters</button>' : "") + '</div>';
+      (Z.fStage !== "all" || Z.fNeed || Z.q ? '<button class="btn sm" data-z1="fclear">Clear filters</button>' : "") + '</div>';
     var provCol = rows.some(function (s) { return s.provider !== rows[0].provider; }), flagCol = rows.some(function (s) { return flagChips(s); });
     var table = rows.length ? '<div class="tblwrap"><table class="t"><thead><tr><th>SOA</th><th>Account</th><th>SOA date</th>' + (provCol ? '<th>Provider</th>' : "") + '<th class="r">SOA amount</th><th>Due date</th><th>Stage</th>' + (flagCol ? '<th>Flags</th>' : "") + '</tr></thead><tbody>' +
       rows.map(function (s) {
         return '<tr class="z1-tr" data-z1="opensoa" data-id="' + s.id + '"><td><b>' + e(s.soa_no) + '</b></td><td>' + e(s.account_name) + '<div class="muted small">' + e(s.product || (provCol ? "" : s.provider)) + '</div></td><td>' + fmtDate(s.released_on) + '</td>' + (provCol ? '<td>' + e(s.provider) + '</td>' : "") +
           '<td class="r num">' + peso(s.amount) + '</td><td>' + fmtDate(s.due_on) + '</td><td><span class="s ' + stageTone(s.stage) + '">' + e(stageInfo(s.stage).short) + '</span></td>' + (flagCol ? '<td>' + flagChips(s) + '</td>' : "") + '</tr>';
-      }).join("") + '</tbody></table></div>' : '<div class="empty">No SOAs match these filters.</div>';
+      }).join("") + '</tbody></table></div>' : '<div class="empty">' + (SO.length ? "No SOAs match these filters." : "No " + e(Z.co) + " SOAs yet.") + '</div>';
     return tiles + stages + agingHtml + '<div class="card pad">' + filters + table + '</div>';
   }
   function rateTile(v) {
-    var r = provRate("Maxicare"), h = r ? "on open SOAs · Maxicare at " + pct(r.rate) + (r.set ? "" : ", estimated from payouts") : "Set a commission rate to see this";
+    var co = Z.co, n = ratesSet(co), r = provRate(co);
+    var h = n ? "on open SOAs · " + plural(n, co + " rate") + " set" : r ? "on open SOAs · " + co + " at " + pct(r.rate) + ", estimated from payouts" : "Set " + co + "'s commission rates to see this";
     return '<div class="tile"><span class="k">Commission expected</span><span class="v">' + e(peso(v)) + '</span><span class="h">' + e(h) +
-      (can("billing.edit") ? ' <button class="linkbtn" data-z1="rates" style="font:inherit;color:var(--accent,inherit);text-decoration:underline;background:none;border:0;padding:0;cursor:pointer">' + (r && r.set ? "Change rate" : "Set rate") + '</button>' : "") + '</span></div>';
+      (can("billing.edit") ? ' <button class="linkbtn" data-z1="rates" style="font:inherit;color:var(--accent,inherit);text-decoration:underline;background:none;border:0;padding:0;cursor:pointer">' + (n ? "Change rates" : "Set rates") + '</button>' : "") + '</span></div>';
   }
   function tile(k, v, h) { return '<div class="tile"><span class="k">' + e(k) + '</span><span class="v">' + e(v) + '</span><span class="h">' + e(h) + '</span></div>'; }
   function stageTone(st) { return st === "closed" ? "s-off" : st === "receipt_issued" ? "s-ok" : st === "receipt_due" ? "s-need" : st === "awaiting_commission" ? "s-info" : st === "draft" ? "s-off" : "s-warn"; }
@@ -5264,8 +5317,9 @@ body.z1-locked .wrap{visibility:hidden}
   }
 
   function payoutList() {
-    if (!B.payouts.length) return '<div class="card empty">No payouts yet. Record one when a provider pays out commission.</div>';
-    var rows = B.payouts.slice().sort(function (a, b) { return b.received_on.localeCompare(a.received_on); });
+    var PO = B.payouts.filter(coOf);
+    if (!PO.length) return '<div class="card empty">No ' + e(Z.co) + ' payouts yet. Record one when ' + e(Z.co) + ' pays out commission.</div>';
+    var rows = PO.slice().sort(function (a, b) { return b.received_on.localeCompare(a.received_on); });
     return '<div class="card pad"><div class="tblwrap"><table class="t"><thead><tr><th>Received</th><th>Provider</th><th>Reference</th><th class="r">Gross</th><th class="r">Net</th><th>SOAs</th><th>Karla\'s receipt</th></tr></thead><tbody>' +
       rows.map(function (d) {
         var n = B.soas.filter(function (s) { return s.disbursement_id === d.id; }).length;
@@ -5291,15 +5345,43 @@ body.z1-locked .wrap{visibility:hidden}
     else if (m.kind === "import") h = importModal();
     else if (m.kind === "gmail") h = gmailModal();
     else if (m.kind === "mbrcpt") h = mbModal();
-    else if (m.kind === "rates") h = '<form class="modal confirm" data-z1form="rates" role="dialog" aria-modal="true" aria-label="Commission rates">' + head("Commission rates") +
-      '<div class="mbd"><p class="small">Karla\'s commission as a percent of each SOA amount. It fills "Commission expected" on every SOA that has no rate of its own. Leave a box empty to use the estimate from payouts.</p><div class="z1-three">' +
-      PROV.map(function (p) { var set = (B.rates || {})[p], l = learnedRate(p); return fld(p, '<input class="inp" id="z1rate-' + p + '" inputmode="decimal" placeholder="' + (l != null ? "about " + pct(l) : "e.g. 10%") + '" value="' + (set != null ? Math.round(set * 10000) / 100 : "") + '" aria-label="' + p + ' commission rate in percent">'); }).join("") +
-      '</div>' + errLine() + '</div><div class="mft"><button type="button" class="btn" data-z1="close">Cancel</button><button class="btn pri" type="submit">Save rates</button></div></form>';
+    else if (m.kind === "rates") h = ratesModal(m.co || Z.co);
+    else if (m.kind === "mail") h = mailModal(m.co || Z.co);
     else if (m.kind === "export") h = '<div class="modal z1-wide" role="dialog" aria-modal="true" aria-label="Export SOAs">' + head("Export SOAs (" + B.soas.length + ")") +
       '<div class="mbd"><p class="small">Copy this and paste it into Excel or Google Sheets.</p><pre class="z1-pre" id="z1Csv">' + e(m.csv) + '</pre></div>' +
       '<div class="mft"><button class="btn" data-z1="close">Close</button><button class="btn pri" data-z1="copycsv">Copy CSV</button></div></div>';
     if (!h) return closeModal();
     scrim.innerHTML = h; scrim.hidden = false;
+  }
+  /** Commission rates for one company: one row per product, plus one for anything else. Maxicare Corporate is a
+      choice of 7%, 6% or 5% (Paolo, 2026-12-01). Empty = use the estimate from payouts. */
+  function ratesModal(co) {
+    var R = CFG.rates[co] || {}, l = learnedRate(co), ph = l != null ? "about " + pct(l) : "e.g. 10";
+    var row = function (key, label) {
+      var v = R[key], inp;
+      if (co === "Maxicare" && key === "Corporate") inp = '<select class="inp" id="z1rate-' + key + '" aria-label="Maxicare Corporate commission rate"><option value="">Not set</option>' +
+        CORP_OPTS.map(function (o) { return '<option value="' + o * 100 + '"' + (v === o ? " selected" : "") + '>' + pct(o) + '</option>'; }).join("") + '</select>';
+      else inp = '<input class="inp" id="z1rate-' + e(key.replace(/ /g, "_")) + '" inputmode="decimal" placeholder="' + e(ph) + '" value="' + (v != null ? Math.round(v * 10000) / 100 : "") + '" aria-label="' + e(co + " " + label) + ' commission rate in percent">';
+      return '<div style="display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:10px;align-items:center;font-size:13px"><span>' + e(label) + '</span>' + inp + '</div>';
+    };
+    return '<form class="modal z1-wide" data-z1form="rates" data-co="' + e(co) + '" role="dialog" aria-modal="true" aria-label="Commission rates">' + head("Commission rates") +
+      '<div class="mbd"><div class="chips" role="group" aria-label="Company" style="margin-bottom:10px">' + PROV.map(function (p) {
+        return '<button type="button" class="chip" data-z1="rco" data-v="' + e(p) + '" aria-pressed="' + (p === co) + '">' + e(p) + (ratesSet(p) ? " ✓" : "") + '</button>'; }).join("") + '</div>' +
+      '<p class="small">Karla\'s commission from ' + e(co) + ' as a percent of the SOA amount, by product. An SOA\'s product comes from the SOA, else from the account type in Client stats. Leave a box empty to use ' +
+      (l != null ? "the " + pct(l) + " estimated from " + e(co) + "'s payouts" : "the rate below") + '. Saved for everyone.</p>' +
+      '<div class="stack" style="gap:6px">' + prods().map(function (p) { return row(p, p); }).join("") + row("_all", "Any other product") + '</div>' + errLine() +
+      '</div><div class="mft"><button type="button" class="btn" data-z1="close">Close</button><button class="btn pri" type="submit">Save ' + e(co) + ' rates</button></div></form>';
+  }
+  /** The mailboxes a company's dashboard reads. */
+  function mailModal(co) {
+    var list = CFG.mail[co] || [], isMx = co === "Maxicare";
+    return '<form class="modal confirm" data-z1form="mail" data-co="' + e(co) + '" role="dialog" aria-modal="true" aria-label="' + e(co) + ' billing emails">' + head(e(co) + " billing emails") +
+      '<div class="mbd"><p class="small">The mailbox ' + e(co) + ' sends billing statements, official receipts and commission payouts to. The dashboard fills from it the same way Maxicare\'s does.</p>' +
+      (isMx ? '<p class="small"><b>karlaluansing.maxicare@gmail.com</b> <span class="muted">connected</span></p>' : "") +
+      list.map(function (m, i) { return '<p class="small" style="display:flex;gap:8px;align-items:center"><b>' + e(m.email) + '</b><span class="muted">added ' + fmtDate(m.added_on) + '</span><button type="button" class="btn sm" data-z1="delmail" data-v="' + i + '" style="margin-left:auto">Remove</button></p>'; }).join("") +
+      fld("Add email", '<input class="inp" id="z1mail" type="email" maxlength="120" placeholder="billing@yourcompany.com" autocomplete="off">') + errLine() +
+      '<p class="small muted">After adding: Paolo sends Claude one example of each ' + e(co) + ' email, then pastes Code.gs into that mailbox at script.google.com and runs setup. Until real emails arrive, this dashboard stays empty.</p>' +
+      '</div><div class="mft"><button type="button" class="btn" data-z1="close">Close</button><button class="btn pri" type="submit">Add email</button></div></form>';
   }
   function head(t) { return '<div class="mhd"><h2 style="font-size:17px">' + t + '</h2><button type="button" class="dots" data-z1="close" aria-label="Close">✕</button></div>'; }
   function errLine() { return Z.err ? '<p class="err" role="alert" style="font-size:12px">' + e(Z.err) + '</p>' : ""; }
@@ -5336,7 +5418,7 @@ body.z1-locked .wrap{visibility:hidden}
       kv("SOA date", fmtDate(s.released_on)) + kv("Due date", fmtDate(s.due_on)) + kv("Client paid", fmtDate(s.paid_on) + (s.paid_on ? " · " + peso(s.paid_amount) : "")) + kv("Payment ref.", e(s.payment_ref || "—")) +
       kv("Provider receipt", e(s.provider_receipt_no || "—") + (s.provider_receipt_on ? " · " + fmtDate(s.provider_receipt_on) : "")) +
       kv("CWT / 2307", s.cwt_applicable ? peso(s.cwt_amount) + " · 2307 " + (s.form_2307_on ? fmtDate(s.form_2307_on) : "missing") : "Not applicable") +
-      kv("Commission", (function () { var r = s.commission_rate != null ? { rate: s.commission_rate, set: true } : provRate(s.provider); return r && !(s.commission_expected != null && !s.auto_comm) ? pct(r.rate) + (s.commission_rate != null ? "" : " (" + e(s.provider) + " default)") + " · " : ""; })() + peso(expComm(s)) + " expected" + (s.commission_amount != null ? " · " + peso(s.commission_amount) + " received" : "")) +
+      kv("Commission", (function () { var pr = productOf(s), r = s.commission_rate != null ? { rate: s.commission_rate, set: true } : provRate(s.provider, pr); return r && !(s.commission_expected != null && !s.auto_comm) ? pct(r.rate) + (s.commission_rate != null ? "" : " (" + e(s.provider) + (r.product ? " " + e(r.product) : r.set ? " default" : " estimate") + ")") + " · " : ""; })() + peso(expComm(s)) + " expected" + (s.commission_amount != null ? " · " + peso(s.commission_amount) + " received" : "")) +
       (s.gmail_url ? kv("Gmail", '<a href="' + e(s.gmail_url) + '" target="_blank" rel="noopener">Open the SOA email</a>') : "") +
       kv("GoHighLevel", s.ghl_link ? '<a href="' + e(s.ghl_link) + '" target="_blank" rel="noopener">Open in GHL</a>' : "—") + '</div>' +
       (s.notes ? '<p class="small"><b>Notes:</b> ' + e(s.notes) + '</p>' : "") +
@@ -5526,14 +5608,18 @@ body.z1-locked .wrap{visibility:hidden}
       case "fneedon": Z.fNeed = true; Z.fStage = "all"; render(); var tb = document.querySelector(".z1-filters"); if (tb && tb.scrollIntoView) tb.scrollIntoView({ behavior: "smooth", block: "start" }); return;
       case "mper": Z.mper = v; Z.moff = 0; render(); return;
       case "moff": Z.moff = Math.max(0, (Z.moff || 0) + Number(v)); render(); return;
-      case "rates": if (can("billing.edit")) openModal({ kind: "rates" }); return;
+      case "rates": if (can("billing.edit")) openModal({ kind: "rates", co: Z.co }); return;
+      case "rco": Z.modal.co = v; Z.err = ""; drawModal(); return;
+      case "co": Z.co = v; Z.fStage = "all"; render(); return;
+      case "addmail": if (can("billing.edit")) openModal({ kind: "mail", co: Z.co }); return;
+      case "delmail": (function () { var co = Z.modal.co, next = cfgClean(JSON.parse(JSON.stringify(CFG))); (next.mail[co] = next.mail[co] || []).splice(+v, 1); if (!next.mail[co].length) delete next.mail[co]; cfgSave(next, "Email removed"); drawModal(); })(); return;
       case "fclear": Z.fStage = "all"; Z.fProv = "all"; Z.fNeed = false; Z.q = ""; render(); return;
       case "close": closeModal(); return;
       case "opensoa": openModal({ kind: "soa", id: id }); return;
       case "openpayout": openModal({ kind: "payout", id: id }); return;
       case "newsoa": openModal({ kind: "soaform", row: blank() }); return;
       case "editsoa": openModal({ kind: "soaform", row: Object.assign({}, soa(id)) }); return;
-      case "newpayout": openModal({ kind: "payoutform", row: { provider: "Maxicare" } }); return;
+      case "newpayout": openModal({ kind: "payoutform", row: { provider: Z.co } }); return;
       case "editpayout": openModal({ kind: "payoutform", row: Object.assign({}, payout(m.id)) }); return;
       case "import": openModal({ kind: "import" }); return;
       case "gmail": openModal({ kind: "gmail" }); if (!GM.list.length || GM.err) gmScan(false); return;
@@ -5577,13 +5663,21 @@ body.z1-locked .wrap{visibility:hidden}
     try {
       if (kind === "gmail") { gmImport(); return; }
       if (kind === "rates") {
-        var nr = {};
-        PROV.forEach(function (p) {
-          var t = val("z1rate-" + p).replace("%", "").trim(); if (!t) return;
-          var n = Number(t); if (!(n > 0 && n < 50)) throw new Error(p + ": type a percent between 0 and 50, like 10.");
-          nr[p] = Math.round(n * 100) / 10000;
+        var rco = ev.target.getAttribute("data-co"), nr = {};
+        prods().concat(["_all"]).forEach(function (pr) {
+          var t = val("z1rate-" + pr.replace(/ /g, "_")).replace("%", "").trim(); if (!t) return;
+          var n = Number(t); if (!(n > 0 && n < 50)) throw new Error((pr === "_all" ? "Any other product" : pr) + ": type a percent between 0 and 50, like 10.");
+          nr[pr] = Math.round(n * 100) / 10000;
         });
-        B.rates = nr; closeModal(); commit("Commission rates saved"); return;
+        var nx = cfgClean(JSON.parse(JSON.stringify(CFG))); if (Object.keys(nr).length) nx.rates[rco] = nr; else delete nx.rates[rco];
+        cfgSave(nx, rco + " commission rates saved"); Z.err = ""; drawModal(); return;
+      }
+      if (kind === "mail") {
+        var mco = ev.target.getAttribute("data-co"), em = val("z1mail").toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(em)) throw new Error("Type the full email address, like billing@company.com.");
+        if (mailsOf(mco).indexOf(em) > -1 || (mco === "Maxicare" && em === "karlaluansing.maxicare@gmail.com")) throw new Error("That email is already added.");
+        var mx2 = cfgClean(JSON.parse(JSON.stringify(CFG))); (mx2.mail[mco] = mx2.mail[mco] || []).push({ email: em, added_on: today() });
+        cfgSave(mx2, "Email added for " + mco); Z.err = ""; drawModal(); return;
       }
       if (kind === "note") {
         var body = val("z1NoteBody"); if (!body) throw new Error("Write the follow-up or note first.");
