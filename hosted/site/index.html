@@ -4803,6 +4803,8 @@ body.z1-locked .wrap{visibility:hidden}
   function keepDraft(co) { Z.rdraft = Z.rdraft || {}; var d = Z.rdraft[co] = {}; prods(co).forEach(function (p) { var el = document.getElementById(rateId(p)); if (el && el.tagName === "INPUT") d[p] = el.value; }); }
   /** Company choices for the SOA and payout forms, keeping an older value that is no longer in Settings. */
   function provOpts(cur) { var a = companies(); if (cur && a.indexOf(cur) < 0) a.push(cur); return a; }
+  // Client stats lists the same companies and products (Paolo, 2026-12-01: "Under Client Stats. Give options to see per company and per product.")
+  window.Z1Billing = { companies: companies, prodsOf: function (co) { return prods(co); } };
   function rateId(p) { return "z1rate-" + String(p).replace(/[^A-Za-z0-9]+/g, "_"); }
   /** The SOA's product: what was typed on it, else the account type from Client stats (Corporate, SME, ...). */
   var TYPEMAP = { t: 0, m: {} };
@@ -7549,7 +7551,19 @@ body.z1-locked .wrap{visibility:hidden}
   function vClientsX() {
     var ALL = CLIENTS, f = S.clF || { type: "all", prod: "all", co: "all" }, grp = S.clGroup || "type", sort = S.clSort || "prem";
     var pk = S.clPer || "year", P = PER[pk];
-    var C = ALL.filter(function (c) { return (f.type === "all" || c.type === f.type) && (f.prod === "all" || c.prod === f.prod) && (f.co === "all" || c.co === f.co); });
+    /* Per company and per product (Paolo, 2026-12-01): companies from Settings > Companies, products as in Billing &
+       SOA's commission rates (Maxicare: LifesavER, PRIMA, Individual, ...; IMS and KHL add Teachers, Groups,
+       Government Offices; plus any added product). */
+    if (!f.pp) f.pp = "all";
+    var ZB = window.Z1Billing, coKeys = ZB ? ZB.companies() : PROVIDERS.map(function (p) { return p[0]; });
+    ALL.forEach(function (c) { if (!c.pp) c.pp = c.type; if (c.co && coKeys.indexOf(c.co) < 0) coKeys.push(c.co); });
+    var ppKeys = [];
+    function addPP(p) { if (p && ppKeys.indexOf(p) < 0) ppKeys.push(p); }
+    (f.co === "all" ? coKeys : [f.co]).forEach(function (co) { (ZB ? ZB.prodsOf(co) : []).forEach(addPP); });
+    ALL.forEach(function (c) { if (f.co === "all" || c.co === f.co) addPP(c.pp); });
+    if (f.pp !== "all" && ppKeys.indexOf(f.pp) < 0) f.pp = "all";
+    if (grp === "prod") grp = "pp";
+    var C = ALL.filter(function (c) { return (f.type === "all" || c.type === f.type) && (f.pp === "all" || c.pp === f.pp) && (f.co === "all" || c.co === f.co); });
     var sum = function (a, k) { return a.reduce(function (s, c) { return s + c[k]; }, 0); };
     var mem = sum(C, "m"), prem = sum(C, "prem"), hmo = C.filter(function (c) { return c.use != null; });
     var avgUse = hmo.length ? Math.round(sum(hmo, "use") / hmo.length) : 0, hi = C.filter(function (c) { return c.g === "high"; }).length;
@@ -7564,17 +7578,23 @@ body.z1-locked .wrap{visibility:hidden}
     }
     function rows(arr) {
       return '<div class="tblwrap"><table class="t" style="min-width:820px"><tr><th>Account</th><th>Type</th><th>Product</th><th>Company</th><th>Plan</th><th class="r">Lives</th><th class="r">Premium ' + P.short + "</th>" + (pk !== "year" ? '<th class="r">Premium / yr</th>' : "") + '<th>Renews</th><th style="min-width:120px">Benefit used</th></tr>' + arr.map(function (c) {
-        return "<tr><td><b>" + e(c.n) + "</b>" + (c.g === "renew" ? ' <span class="tag" style="background:var(--warn-soft);color:var(--warn)">renewing</span>' : c.g === "high" ? ' <span class="tag" style="background:var(--bad-soft);color:var(--bad)">high use</span>' : c.g === "quiet" ? ' <span class="tag">quiet</span>' : "") + "</td><td>" + e(c.type) + "</td><td>" + e(c.prod) + "</td><td>" + e(c.co) + "</td><td>" + e(c.plan) + '</td><td class="r num">' + c.m + '</td><td class="r num"><b>' + per(c.prem) + "</b></td>" + (pk !== "year" ? '<td class="r num muted">' + peso(c.prem) + "</td>" : "") + "<td>" + e(fmtDate(c.ren)) + "</td><td>" + (c.use == null ? '<span class="muted small">n/a</span>' : '<div style="display:flex;gap:8px;align-items:center"><div class="bar" style="flex:1"><i style="width:' + c.use + '%"></i></div><span class="num small">' + c.use + "%</span></div>") + "</td></tr>";
+        return "<tr><td><b>" + e(c.n) + "</b>" + (c.g === "renew" ? ' <span class="tag" style="background:var(--warn-soft);color:var(--warn)">renewing</span>' : c.g === "high" ? ' <span class="tag" style="background:var(--bad-soft);color:var(--bad)">high use</span>' : c.g === "quiet" ? ' <span class="tag">quiet</span>' : "") + "</td><td>" + e(c.type) + "</td><td>" + e(c.pp) + "</td><td>" + e(c.co) + "</td><td>" + e(c.plan) + '</td><td class="r num">' + c.m + '</td><td class="r num"><b>' + per(c.prem) + "</b></td>" + (pk !== "year" ? '<td class="r num muted">' + peso(c.prem) + "</td>" : "") + "<td>" + e(fmtDate(c.ren)) + "</td><td>" + (c.use == null ? '<span class="muted small">n/a</span>' : '<div style="display:flex;gap:8px;align-items:center"><div class="bar" style="flex:1"><i style="width:' + c.use + '%"></i></div><span class="num small">' + c.use + "%</span></div>") + "</td></tr>";
       }).join("") + "</table></div>";
     }
-    var keys = grp === "type" ? ACC_TYPES : grp === "prod" ? PRODUCTS : PROVIDERS.map(function (p) { return p[0]; });
+    var keys = grp === "type" ? ACC_TYPES : grp === "pp" ? ppKeys : coKeys;
     var sorter = sort === "prem" ? function (a, b) { return b.prem - a.prem; } : sort === "ren" ? function (a, b) { return a.days - b.days; } : sort === "m" ? function (a, b) { return b.m - a.m; } : function (a, b) { return a.n.localeCompare(b.n); };
     var groups = keys.map(function (k) {
       var a = C.filter(function (c) { return c[grp] === k; }).sort(sorter); if (!a.length) return "";
       return '<div class="card pad stack"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline"><h3>' + e(k) + " · " + a.length + '</h3><span class="muted small">' + sum(a, "m") + " lives · " + per(sum(a, "prem")) + " " + P.each + "</span></div>" + rows(a) + "</div>";
     }).join("");
     var sel = function (id, label, val, opts) { return '<label class="small muted" style="display:grid;gap:3px">' + label + '<select class="inp" id="' + id + '"><option value="all">All</option>' + opts.map(function (o) { return "<option" + (val === o ? " selected" : "") + ">" + e(o) + "</option>"; }).join("") + "</select></label>"; };
-    var filtered = f.type !== "all" || f.prod !== "all" || f.co !== "all";
+    var filtered = f.type !== "all" || f.pp !== "all" || f.co !== "all";
+    var chip = function (k, v, label, n) { var on = f[k] === v; return '<button class="chip" data-ex="cl' + k + '" data-v="' + e(v) + '" aria-pressed="' + on + '">' + e(label) + (n != null ? " (" + n + ")" : "") + "</button>"; };
+    var inCo = function (c) { return f.co === "all" || c.co === f.co; };
+    var view = '<div class="card pad stack" data-clview style="gap:8px;margin-bottom:12px">' +
+      '<div class="small muted">See per company</div><div class="chips" role="group" aria-label="Company">' + chip("co", "all", "All companies", ALL.length) + coKeys.map(function (k) { return chip("co", k, k, ALL.filter(function (c) { return c.co === k; }).length); }).join("") + "</div>" +
+      '<div class="small muted">See per product' + (f.co !== "all" ? " at " + e(f.co) : "") + '</div><div class="chips" role="group" aria-label="Product">' + chip("pp", "all", "All products") + (ppKeys.length ? ppKeys.map(function (k) { return chip("pp", k, k, ALL.filter(function (c) { return inCo(c) && c.pp === k; }).length); }).join("") : '<span class="muted small">No products for ' + e(f.co) + " yet. Add them in Billing &amp; SOA &gt; Set rates.</span>") + "</div></div>";
+    var scope = [f.co !== "all" ? f.co : "", f.pp !== "all" ? f.pp : ""].filter(Boolean).join(" · ") || "Overall";
     // the three periods side by side; click one to see every number below in that period
     var hero = '<div class="exper" role="group" aria-label="Show figures for">' + ["year", "half", "quarter", "month"].map(function (k) {
       var q = PER[k];
@@ -7591,12 +7611,12 @@ body.z1-locked .wrap{visibility:hidden}
     var recCard = '<div class="card pad" style="background:var(--gold-soft);border-color:transparent;display:grid;gap:6px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Recommendation from ' + e(nameOf("owen")) + " · Renewals</b>" + apState(rec === "approved" ? "approved" : rec) + '</div><p class="small">Seaside Family Clinic renews in 3 days and hasn\'t confirmed. Send the renewal offer today with Quinn\'s re-benchmark (Essential stays the best fit, +3% premium), and ask Dom to book a 10-minute call.</p>' +
       (rec === "waiting" || rec === "changes" ? '<div class="actions"><button class="btn pri sm" data-act="rec" data-v="approved">Approve</button><button class="btn sm" data-act="rec" data-v="changes">Ask for changes</button><button class="btn sm" data-act="rec" data-v="declined">Decline</button></div><p class="muted" style="font-size:11px">Approving gives Owen the go-ahead. Nothing is sent to the client from this page.</p>' : '<div><button class="btn sm" data-act="rec" data-v="waiting">Undo</button></div>') + "</div>";
     return '<div class="ph"><div><h2>Client stats</h2><p>Every account you handle, by account type, product and company. Pick a period to see premiums for the whole year, each half, each quarter or each month.</p></div><button class="btn sm" data-go="office">Back to the office</button></div>' +
-      '<h3 class="secth">Overall · ' + e(P.n) + "</h3>" + hero +
+      view + '<h3 class="secth">' + e(scope) + " · " + e(P.n) + "</h3>" + hero +
       '<div class="tiles"><div class="tile"><span class="k">Accounts</span><span class="v">' + C.length + '</span><span class="h">' + (filtered ? "matching your filter" : "all products") + '</span></div><div class="tile"><span class="k">Lives covered</span><span class="v">' + mem.toLocaleString() + '</span><span class="h">members and insureds</span></div><div class="tile"><span class="k">Premium ' + P.each + '</span><span class="v">' + per(prem) + '</span><span class="h">' + (pk === "year" ? "in force" : peso(prem) + " a year ÷ " + P.d) + '</span></div><div class="tile"><span class="k">Renewing in ' + (pk === "year" ? "12 months" : pk === "half" ? "6 months" : pk === "quarter" ? "3 months" : "30 days") + '</span><span class="v">' + ren.length + '</span><span class="h">' + peso(sum(ren, "prem")) + ' a year at stake</span></div><div class="tile"><span class="k">HMO benefit used</span><span class="v">' + avgUse + '%</span><span class="h">' + hi + " with high use</span></div></div>" +
-      '<div class="mixgrid">' + mix("By account type", "type", ACC_TYPES) + mix("By product", "prod", PRODUCTS) + mix("By company", "co", PROVIDERS.map(function (p) { return p[0]; })) + "</div>" + renCard +
+      '<div class="mixgrid">' + mix("By account type", "type", ACC_TYPES) + mix("By product", "pp", ppKeys) + mix("By company", "co", coKeys) + "</div>" + renCard +
       (C.some(function (c) { return c.g === "renew" && c.n === "Seaside Family Clinic"; }) ? recCard : "") +
-      '<div class="card pad clbar"><div class="clsel">' + sel("clType", "Account type", f.type, ACC_TYPES) + sel("clProd", "Product", f.prod, PRODUCTS) + sel("clCo", "Company", f.co, PROVIDERS.map(function (p) { return p[0]; })) + "</div>" +
-      '<div class="clsel"><div class="small muted" style="display:grid;gap:3px">Group by<div class="seg" role="group" aria-label="Group by">' + [["type", "Account type"], ["prod", "Product"], ["co", "Company"]].map(function (g) { return '<button data-act="clgroup" data-v="' + g[0] + '" aria-pressed="' + (grp === g[0]) + '">' + g[1] + "</button>"; }).join("") + "</div></div>" +
+      '<div class="card pad clbar"><div class="clsel">' + sel("clType", "Account type", f.type, ACC_TYPES) + sel("clPP", "Product", f.pp, ppKeys) + sel("clCo", "Company", f.co, coKeys) + "</div>" +
+      '<div class="clsel"><div class="small muted" style="display:grid;gap:3px">Group by<div class="seg" role="group" aria-label="Group by">' + [["type", "Account type"], ["pp", "Product"], ["co", "Company"]].map(function (g) { return '<button data-act="clgroup" data-v="' + g[0] + '" aria-pressed="' + (grp === g[0]) + '">' + g[1] + "</button>"; }).join("") + "</div></div>" +
       '<label class="small muted" style="display:grid;gap:3px">Sort by<select class="inp" id="clSort">' + [["prem", "Premium, highest first"], ["ren", "Renewal date, soonest first"], ["m", "Lives, most first"], ["n", "Name, A to Z"]].map(function (o) { return '<option value="' + o[0] + '"' + (sort === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select></label>" +
       (filtered ? '<button class="btn sm" data-act="clclear" style="align-self:end">Clear filters</button>' : "") + "</div></div>" +
       '<div class="stack">' + (groups || '<div class="card pad empty">' + (ALL.length ? "No accounts match these filters." : "No accounts yet. They show here as you add clients.") + '</div>') + "</div>";
@@ -7764,6 +7784,7 @@ body.z1-locked .wrap{visibility:hidden}
     var v = t.dataset.v;
     ev.preventDefault();
     if (a === "clper") { S.clPer = v; render(); return; }
+    if (a === "clco" || a === "clpp") { S.clF = S.clF || { type: "all", prod: "all", co: "all" }; if (a === "clco") { S.clF.co = v; S.clF.pp = "all"; } else S.clF.pp = v; render(); return; }
     if (a === "evedit") { openEdit(v); return; }
     if (a === "wfnew") { startEdit(-1); render(); return; }
     if (a === "wfedit") { startEdit(+v); render(); return; }
@@ -7781,6 +7802,10 @@ body.z1-locked .wrap{visibility:hidden}
     var t = ev.target; if (!WF.draft || !t.closest || !t.closest("[data-wfform]")) return;
     if (t.dataset.wff === "name") WF.draft.name = t.value;
     if (t.dataset.wfs) WF.draft.steps[+t.dataset.i][t.dataset.wfs] = t.value;
+  }, true);
+  document.addEventListener("change", function (ev) {
+    if (ev.target && ev.target.id === "clPP") { S.clF = S.clF || { type: "all", prod: "all", co: "all" }; S.clF.pp = ev.target.value; render(); return; }
+    if (ev.target && ev.target.id === "clCo") { S.clF = S.clF || { type: "all", prod: "all", co: "all" }; S.clF.pp = "all"; }
   }, true);
   document.addEventListener("change", function (ev) {
     var t = ev.target; if (!WF.draft || !t.closest || !t.closest("[data-wfform]")) return;
@@ -13332,6 +13357,16 @@ body.z1-locked .wrap{visibility:hidden}
   }
   function tracker() { try { var B = JSON.parse(localStorage.getItem("zero1office-billing:v1") || "null"); return B && Array.isArray(B.soas) ? B.soas : []; } catch (err) { return []; } }
   function provOf(co) { var p = (typeof PROVIDERS !== "undefined" ? PROVIDERS : []).filter(function (x) { return String(x[0]).toLowerCase() === String(co || "").toLowerCase(); })[0]; return p ? [p[0], p[1]] : [co || "Maxicare", "HMO"]; }
+  /** The account's product at its company, the same list as Billing & SOA's commission rates: a plan named on the
+      bills (LifesavER, PRIMA, an added product) wins, else the account type (Corporate, SME, ...). */
+  function ppFor(co, type, plans) {
+    var P = window.Z1Billing && window.Z1Billing.prodsOf ? window.Z1Billing.prodsOf(co) || [] : [];
+    var txt = " " + plans.join(" ").toLowerCase().replace(/[^a-z0-9]+/g, " ") + " ";
+    var L = P.slice().sort(function (a, b) { return b.length - a.length; });
+    for (var i = 0; i < L.length; i++) { var w = " " + L[i].toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " "; if (w.trim() && txt.indexOf(w) > -1) return L[i]; }
+    if (type === "Government" && P.indexOf("Government Offices") > -1) return "Government Offices";
+    return type || "Other";
+  }
   var NO_DATE = { toLocaleDateString: function () { return "Not in the emails"; } };
 
   /** Builds one row per account (Client stats' CLIENTS shape) from the synced emails and the tracker. */
@@ -13385,7 +13420,7 @@ body.z1-locked .wrap{visibility:hidden}
       var key = k, type = CS.types[key] || guessType(name, desk, lives), pv = provOf(top.co);
       var plans = bdx && bdx.plans ? Object.keys(bdx.plans).sort(function (a, b) { return bdx.plans[b] - bdx.plans[a]; }) : [];
       var plan = (plans.length ? plans.slice(0, 2).join(", ") + (plans.length > 2 ? " +" + (plans.length - 2) : "") : "") || (f ? modeName(f) + " billing" : "From billing");
-      out.push({ n: name, type: type, co: pv[0], prod: pv[1], plan: plan, m: lives, prem: prem, ren: renD || NO_DATE, days: days, use: null,
+      out.push({ n: name, type: type, co: pv[0], prod: pv[1], pp: ppFor(pv[0], type, plans), plan: plan, m: lives, prem: prem, ren: renD || NO_DATE, days: days, use: null,
         g: days >= -60 && days <= 60 ? "renew" : "ok", key: key, acct: top.acct, bills: L.length, est: est, mode: f ? modeName(f) : (bdx && bdx.mode) || "", guessed: !CS.types[key], desk: desk, lastBill: top.on });
     });
     CLIENTS.length = 0; out.forEach(function (c) { CLIENTS.push(c); });
