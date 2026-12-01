@@ -34,7 +34,7 @@
     ] },
     { id: "hire", t: "Hire", s: "Find and choose the secretary", items: [
       ["jd", "Approve the job description and salary", "See the suggested job post and pay below."],
-      ["post", "Post the job", "JobStreet, Indeed, LinkedIn and local Facebook job groups. Leo tracks every applicant in Team > Applicants."],
+      ["post", "Post the job", "JobStreet, Indeed, LinkedIn and local Facebook job groups. Leo tracks every applicant and their status in HR > Applicants."],
       ["screen", "Screen applicants", "Short phone call: availability, pay expectation, work setup, start date."],
       ["test", "Interview and give a short practical test", "For example: draft a follow-up email to an insurer and fix a messy schedule."],
       ["ref", "Check 2 references", "Previous supervisor if possible."],
@@ -202,7 +202,7 @@
   }
   function hireTab(st) {
     var apps = window.Z1Lists && window.Z1Lists.applicants ? window.Z1Lists.applicants.rows() : [];
-    var open = apps.filter(function (a) { return a.st !== "Hired" && a.st !== "Not a fit"; });
+    var open = window.Z1Lists && window.Z1Lists.applicants ? window.Z1Lists.applicants.open() : [];
     return checklist(st) +
       '<div class="grid2" style="margin-top:14px"><div class="card pad stack"><h3 style="margin:0">Suggested pay</h3>' +
       '<p class="small" style="margin:0">Metro Manila minimum is <b>' + peso(WAGE) + ' a day</b>, about <b>' + peso(minMonthly()) + ' a month</b> for a 5-day week. Administrative assistants in Makati average about <b>₱21,000 a month</b>.</p>' +
