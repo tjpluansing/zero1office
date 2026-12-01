@@ -4765,8 +4765,8 @@ body.z1-locked .wrap{visibility:hidden}
      product, and the mailbox each company's dashboard reads. Paolo, 2026-12-01: "List Maxicare Products as they have
      different rates. Do the same for the HMO other companies. Make Maxicare Corporate have options: 7%, 6% & 5%." */
   var CFG = B.cfg || { rates: {}, mail: {} }, CFGDB = null;
-  if (B.rates && !B.cfg) { Object.keys(B.rates).forEach(function (p) { CFG.rates[p] = { _all: B.rates[p] }; }); } // PR #43's one rate per company
-  function cfgClean(d) { return { rates: (d && d.rates) || {}, mail: (d && d.mail) || {} }; }
+  function cfgClean(d) { return { rates: (d && d.rates) || {}, mail: (d && d.mail) || {}, products: (d && d.products) || {} }; }
+  CFG = cfgClean(CFG);
   function cfgSave(next, msg) {
     CFG = cfgClean(next); B.cfg = CFG; LR = {}; store(DATA_KEY, B);
     if (CFGDB) CFGDB.doc("meta/billingcfg").set(CFG).then(function () { say(msg); }, function (err) { say("Couldn't save for everyone: " + ((err && err.message) || "database error")); });
@@ -4774,12 +4774,41 @@ body.z1-locked .wrap{visibility:hidden}
     render();
   }
   var CORP_OPTS = [0.07, 0.06, 0.05];
-  function prods() { var a = typeof ACC_TYPES !== "undefined" && ACC_TYPES.length ? ACC_TYPES.slice() : ["Prepaid", "Individual", "Family", "SME", "Corporate", "Groups", "Teachers", "Government Offices"]; return a.filter(function (x) { return x !== "Personnel"; }); }
+  /* The companies are the ones in Settings > Companies (Paolo, 2026-12-01: "Why is Oona and PhilPlans not reflecting
+     even though it is listed under Settings - Companies"). The fixed list is only a fallback before Settings loads. */
+  function coList() {
+    var cs = (typeof S !== "undefined" && S.data && S.data.companies) || [], seen = {}, out = [];
+    cs.forEach(function (c) { var n = c && String(c.n || "").trim(); if (n && !seen[n.toLowerCase()]) { seen[n.toLowerCase()] = 1; out.push({ n: n, prod: c.prod || "" }); } });
+    return out.length ? out : PROV.map(function (n) { return { n: n, prod: n === "FWD" ? "Life Insurance" : "HMO" }; });
+  }
+  function companies() { return coList().map(function (c) { return c.n; }); }
+  /* Products per company (Paolo, 2026-12-01): HMOs get Prepaid, Individual, Family, SME and Corporate; Teachers, Groups
+     and Government Offices are for IMS and KHL only; Maxicare's Prepaid is LifesavER and PRIMA. Anything else is added
+     with "Add product". Returns [{n, group}] where group is the heading a row sits under. */
+  var HMO_BASE = ["Prepaid", "Individual", "Family", "SME", "Corporate"], HMO_GOV = ["Teachers", "Groups", "Government Offices"];
+  function isHmo(co) { var c = coList().filter(function (x) { return x.n.toLowerCase() === String(co).toLowerCase(); })[0]; return c ? /hmo/i.test(c.prod) : false; }
+  function prodsOf(co) {
+    var out = [], up = String(co).toUpperCase();
+    if (isHmo(co)) HMO_BASE.forEach(function (p) {
+      if (p === "Prepaid" && up === "MAXICARE") { out.push({ n: "LifesavER", group: "Prepaid" }); out.push({ n: "PRIMA", group: "Prepaid" }); }
+      else out.push({ n: p });
+    });
+    if (up === "IMS" || up === "KHL") HMO_GOV.forEach(function (p) { out.push({ n: p }); });
+    var have = {}; out.forEach(function (x) { have[x.n.toLowerCase()] = 1; });
+    (CFG.products[co] || []).forEach(function (p) { if (!have[p.toLowerCase()]) { have[p.toLowerCase()] = 1; out.push({ n: p, custom: true }); } });
+    return out;
+  }
+  function prods(co) { return prodsOf(co).map(function (x) { return x.n; }); }
+  /** Typed-but-unsaved rates survive Add product / Remove redraws. */
+  function keepDraft(co) { Z.rdraft = Z.rdraft || {}; var d = Z.rdraft[co] = {}; prods(co).forEach(function (p) { var el = document.getElementById(rateId(p)); if (el && el.tagName === "INPUT") d[p] = el.value; }); }
+  /** Company choices for the SOA and payout forms, keeping an older value that is no longer in Settings. */
+  function provOpts(cur) { var a = companies(); if (cur && a.indexOf(cur) < 0) a.push(cur); return a; }
+  function rateId(p) { return "z1rate-" + String(p).replace(/[^A-Za-z0-9]+/g, "_"); }
   /** The SOA's product: what was typed on it, else the account type from Client stats (Corporate, SME, ...). */
   var TYPEMAP = { t: 0, m: {} };
   function productOf(s) {
-    var P = prods(), typed = String(s.product || "").toLowerCase();
-    for (var i = 0; i < P.length; i++) if (typed && typed.indexOf(P[i].toLowerCase()) > -1) return P[i];
+    var P = prods(s.provider).slice().sort(function (a, b) { return b.length - a.length; }), typed = String(s.product || "").toLowerCase();
+    for (var i = 0; i < P.length; i++) if (typed && new RegExp("(^|[^a-z0-9])" + P[i].toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^a-z0-9])").test(typed)) return P[i];
     if (Date.now() - TYPEMAP.t > 5000) {
       TYPEMAP = { t: Date.now(), m: {} };
       try { (window.Z1ClientStats && window.Z1ClientStats.build ? window.Z1ClientStats.build() || [] : []).forEach(function (c) { if (c && c.n && c.type) TYPEMAP.m[mbNorm(c.n)] = c.type; }); } catch (err) { /* Client stats is optional */ }
@@ -4789,10 +4818,9 @@ body.z1-locked .wrap{visibility:hidden}
   function provRate(prov, product) {
     var R = CFG.rates[prov] || {};
     if (product && R[product] != null) return { rate: R[product], set: true, product: product };
-    if (R._all != null) return { rate: R._all, set: true };
     var l = learnedRate(prov); return l != null ? { rate: l, set: false } : null;
   }
-  function ratesSet(prov) { return Object.keys(CFG.rates[prov] || {}).length; }
+  function ratesSet(prov) { var R = CFG.rates[prov] || {}; return Object.keys(R).filter(function (k) { return k !== "_all"; }).length; }
   function pct(r) { return (Math.round(r * 10000) / 100) + "%"; }
   /** What the SOA should earn: a typed amount wins, then the SOA's own rate, then the company's rate for its product. */
   function expComm(s) {
@@ -5248,7 +5276,7 @@ body.z1-locked .wrap{visibility:hidden}
     } else if (can("billing.create")) btns += '<button class="btn sm pri" data-z1="newpayout">Record payout</button>';
     var tabs = '<div class="chips"><button class="chip" data-z1="tab" data-v="soas" aria-pressed="' + (Z.tab === "soas") + '">SOAs (' + B.soas.filter(coOf).length + ')</button>' +
       '<button class="chip" data-z1="tab" data-v="payouts" aria-pressed="' + (Z.tab === "payouts") + '">Payouts and Karla\'s receipts (' + B.payouts.filter(coOf).length + ')</button></div>';
-    var cos = '<div class="chips" role="group" aria-label="Company" style="margin-bottom:10px">' + PROV.map(function (p) {
+    var cos = '<div class="chips" role="group" aria-label="Company" style="margin-bottom:10px">' + companies().map(function (p) {
       var n = B.soas.filter(function (s) { return String(s.provider).toLowerCase() === p.toLowerCase(); }).length;
       return '<button class="chip" data-z1="co" data-v="' + e(p) + '" aria-pressed="' + (Z.co === p) + '">' + e(p) + (n ? " (" + n + ")" : "") + '</button>'; }).join("") + '</div>';
     return '<div class="ph"><div><h2>Billing & SOA</h2><p>Every SOA from release to client payment, provider receipt, 2307, commission and Karla\'s receipt, one dashboard per company.</p></div><div class="actions">' + btns + '</div></div>' +
@@ -5356,20 +5384,26 @@ body.z1-locked .wrap{visibility:hidden}
   /** Commission rates for one company: one row per product, plus one for anything else. Maxicare Corporate is a
       choice of 7%, 6% or 5% (Paolo, 2026-12-01). Empty = use the estimate from payouts. */
   function ratesModal(co) {
-    var R = CFG.rates[co] || {}, l = learnedRate(co), ph = l != null ? "about " + pct(l) : "e.g. 10";
-    var row = function (key, label) {
+    var R = CFG.rates[co] || {}, l = learnedRate(co), ph = l != null ? "about " + pct(l) : "e.g. 10", D = (Z.rdraft && Z.rdraft[co]) || {};
+    var row = function (key, label, custom, sub) {
       var v = R[key], inp;
       if (co === "Maxicare" && key === "Corporate") inp = '<select class="inp" id="z1rate-' + key + '" aria-label="Maxicare Corporate commission rate"><option value="">Not set</option>' +
         CORP_OPTS.map(function (o) { return '<option value="' + o * 100 + '"' + (v === o ? " selected" : "") + '>' + pct(o) + '</option>'; }).join("") + '</select>';
-      else inp = '<input class="inp" id="z1rate-' + e(key.replace(/ /g, "_")) + '" inputmode="decimal" placeholder="' + e(ph) + '" value="' + (v != null ? Math.round(v * 10000) / 100 : "") + '" aria-label="' + e(co + " " + label) + ' commission rate in percent">';
-      return '<div style="display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:10px;align-items:center;font-size:13px"><span>' + e(label) + '</span>' + inp + '</div>';
+      else inp = '<input class="inp" id="' + rateId(key) + '" inputmode="decimal" placeholder="' + e(ph) + '" value="' + e(D[key] != null ? D[key] : v != null ? Math.round(v * 10000) / 100 : "") + '" aria-label="' + e(co + " " + label) + ' commission rate in percent">';
+      return '<div style="display:grid;grid-template-columns:minmax(0,1fr) 140px 70px;gap:10px;align-items:center;font-size:13px"><span' + (sub ? ' style="padding-left:14px"' : "") + '>' + e(label) + '</span>' + inp +
+        (custom ? '<button type="button" class="btn sm" data-z1="delprod" data-v="' + e(key) + '" aria-label="Remove ' + e(label) + '">Remove</button>' : "<span></span>") + '</div>';
     };
+    var lastGroup = "", rows = prodsOf(co).map(function (p) {
+      var h = p.group && p.group !== lastGroup ? '<div style="font-size:13px;font-weight:600;margin-top:4px">' + e(p.group) + '</div>' : ""; lastGroup = p.group || "";
+      return h + row(p.n, p.n, p.custom, !!p.group);
+    }).join("");
+    var addRow = '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin-top:6px"><input class="inp" id="z1newprod" maxlength="40" placeholder="Product name, like ' + (isHmo(co) ? "Senior" : "Term Life") + '" aria-label="New ' + e(co) + ' product" autocomplete="off"><button type="button" class="btn sm" data-z1="addprod">Add product</button></div>';
     return '<form class="modal z1-wide" data-z1form="rates" data-co="' + e(co) + '" role="dialog" aria-modal="true" aria-label="Commission rates">' + head("Commission rates") +
-      '<div class="mbd"><div class="chips" role="group" aria-label="Company" style="margin-bottom:10px">' + PROV.map(function (p) {
+      '<div class="mbd"><div class="chips" role="group" aria-label="Company" style="margin-bottom:10px">' + companies().map(function (p) {
         return '<button type="button" class="chip" data-z1="rco" data-v="' + e(p) + '" aria-pressed="' + (p === co) + '">' + e(p) + (ratesSet(p) ? " ✓" : "") + '</button>'; }).join("") + '</div>' +
       '<p class="small">Karla\'s commission from ' + e(co) + ' as a percent of the SOA amount, by product. An SOA\'s product comes from the SOA, else from the account type in Client stats. Leave a box empty to use ' +
       (l != null ? "the " + pct(l) + " estimated from " + e(co) + "'s payouts" : "the rate below") + '. Saved for everyone.</p>' +
-      '<div class="stack" style="gap:6px">' + prods().map(function (p) { return row(p, p); }).join("") + row("_all", "Any other product") + '</div>' + errLine() +
+      '<div class="stack" style="gap:6px">' + (rows || '<p class="small muted">No products for ' + e(co) + ' yet. Add one below.</p>') + addRow + '</div>' + errLine() +
       '</div><div class="mft"><button type="button" class="btn" data-z1="close">Close</button><button class="btn pri" type="submit">Save ' + e(co) + ' rates</button></div></form>';
   }
   /** The mailboxes a company's dashboard reads. */
@@ -5453,7 +5487,7 @@ body.z1-locked .wrap{visibility:hidden}
   function soaForm(r) {
     var inputs = FORM_FIELDS.map(function (f) {
       var k = f[0], v = r[k], inp;
-      if (f[2] === "prov") inp = '<select class="inp" id="z1f-' + k + '">' + PROV.map(function (p) { return '<option' + (v === p ? " selected" : "") + '>' + p + '</option>'; }).join("") + '</select>';
+      if (f[2] === "prov") inp = '<select class="inp" id="z1f-' + k + '">' + provOpts(v).map(function (p) { return '<option' + (v === p ? " selected" : "") + '>' + p + '</option>'; }).join("") + '</select>';
       else if (f[2] === "date") inp = '<input class="inp" type="date" id="z1f-' + k + '" value="' + e(v || "") + '">';
       else if (f[2] === "pct") inp = '<input class="inp" id="z1f-' + k + '" inputmode="decimal" value="' + (v == null ? "" : Math.round(v * 10000) / 100) + '">';
       else if (f[2] === "money") inp = '<input class="inp" id="z1f-' + k + '" inputmode="decimal" value="' + (v == null || (k === "commission_expected" && r.auto_comm) ? "" : v) + '">';
@@ -5520,7 +5554,7 @@ body.z1-locked .wrap{visibility:hidden}
   }
   function payoutForm(d) {
     return '<form class="modal confirm" data-z1form="payout" role="dialog" aria-modal="true" aria-label="Payout" novalidate>' + head(d.id ? "Edit payout" : "Record payout") +
-      '<div class="mbd"><div class="two">' + fld("Provider", '<select class="inp" id="z1p-provider">' + PROV.map(function (p) { return '<option' + (d.provider === p ? " selected" : "") + '>' + p + '</option>'; }).join("") + '</select>') +
+      '<div class="mbd"><div class="two">' + fld("Provider", '<select class="inp" id="z1p-provider">' + provOpts(d.provider).map(function (p) { return '<option' + (d.provider === p ? " selected" : "") + '>' + p + '</option>'; }).join("") + '</select>') +
       fld("Date received", '<input class="inp" type="date" id="z1p-received_on" value="' + e(d.received_on || today()) + '" max="' + today() + '">') + '</div>' +
       fld("Provider's reference (voucher or advice no.)", '<input class="inp" id="z1p-reference" maxlength="60" value="' + e(d.reference || "") + '">') +
       '<div class="two">' + fld("Gross commission (₱)", '<input class="inp" id="z1p-gross_amount" inputmode="decimal" value="' + (d.gross_amount == null ? "" : d.gross_amount) + '">') +
@@ -5610,6 +5644,20 @@ body.z1-locked .wrap{visibility:hidden}
       case "moff": Z.moff = Math.max(0, (Z.moff || 0) + Number(v)); render(); return;
       case "rates": if (can("billing.edit")) openModal({ kind: "rates", co: Z.co }); return;
       case "rco": Z.modal.co = v; Z.err = ""; drawModal(); return;
+      case "addprod": (function () {
+        var co = Z.modal.co, name = val("z1newprod").replace(/\s+/g, " ").trim();
+        if (!name) throw new Error("Type the product name first.");
+        if (prods(co).some(function (p) { return p.toLowerCase() === name.toLowerCase(); })) throw new Error(co + " already has " + name + ".");
+        keepDraft(co); var nx = cfgClean(JSON.parse(JSON.stringify(CFG))); (nx.products[co] = nx.products[co] || []).push(name);
+        Z.err = ""; cfgSave(nx, name + " added to " + co); drawModal();
+      })(); return;
+      case "delprod": (function () {
+        var co = Z.modal.co; keepDraft(co); var nx = cfgClean(JSON.parse(JSON.stringify(CFG)));
+        nx.products[co] = (nx.products[co] || []).filter(function (p) { return p !== v; }); if (!nx.products[co].length) delete nx.products[co];
+        if (nx.rates[co]) { delete nx.rates[co][v]; if (!Object.keys(nx.rates[co]).length) delete nx.rates[co]; }
+        if (Z.rdraft && Z.rdraft[co]) delete Z.rdraft[co][v];
+        Z.err = ""; cfgSave(nx, v + " removed from " + co); drawModal();
+      })(); return;
       case "co": Z.co = v; Z.fStage = "all"; render(); return;
       case "addmail": if (can("billing.edit")) openModal({ kind: "mail", co: Z.co }); return;
       case "delmail": (function () { var co = Z.modal.co, next = cfgClean(JSON.parse(JSON.stringify(CFG))); (next.mail[co] = next.mail[co] || []).splice(+v, 1); if (!next.mail[co].length) delete next.mail[co]; cfgSave(next, "Email removed"); drawModal(); })(); return;
@@ -5664,11 +5712,12 @@ body.z1-locked .wrap{visibility:hidden}
       if (kind === "gmail") { gmImport(); return; }
       if (kind === "rates") {
         var rco = ev.target.getAttribute("data-co"), nr = {};
-        prods().concat(["_all"]).forEach(function (pr) {
-          var t = val("z1rate-" + pr.replace(/ /g, "_")).replace("%", "").trim(); if (!t) return;
-          var n = Number(t); if (!(n > 0 && n < 50)) throw new Error((pr === "_all" ? "Any other product" : pr) + ": type a percent between 0 and 50, like 10.");
+        prods(rco).forEach(function (pr) {
+          var t = val(rateId(pr)).replace("%", "").trim(); if (!t) return;
+          var n = Number(t); if (!(n > 0 && n < 50)) throw new Error(pr + ": type a percent between 0 and 50, like 10.");
           nr[pr] = Math.round(n * 100) / 10000;
         });
+        if (Z.rdraft) delete Z.rdraft[rco];
         var nx = cfgClean(JSON.parse(JSON.stringify(CFG))); if (Object.keys(nr).length) nx.rates[rco] = nr; else delete nx.rates[rco];
         cfgSave(nx, rco + " commission rates saved"); Z.err = ""; drawModal(); return;
       }
