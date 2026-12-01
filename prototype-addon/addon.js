@@ -6,6 +6,22 @@
  *   3. Nina and Sol in the 3D office working from that tracker, plus "From your trackers" in the office panel.
  * Billing data is kept in this browser only. It starts empty (no sample SOAs).
  */
+/* Keep add-on data across reloads (Paolo, 2026-12-01: "Check Applicants as data is not saved").
+   The original page's load() keeps only the S.data keys its defaultData() knows, and its start-up saves right away,
+   so add-on keys such as lists (Applicants, Enrollments, LOA), renewals, licenses, hr and found were dropped on every
+   reload and the empty value was written back. Copy them back from the record as it was before the app started
+   (window.Z1_SAVED, taken by the hosted shim; otherwise browser storage), then save once so the server copy is whole. */
+(function () {
+  try {
+    if (typeof S !== "object" || !S || !S.data) return;
+    var key = typeof STORE === "string" && /^zero1office-mock:/.test(STORE) ? STORE : "zero1office-mock:v3";
+    var raw = window.Z1_SAVED && window.Z1_SAVED[key] != null ? window.Z1_SAVED[key] : localStorage.getItem(key);
+    var p = JSON.parse(raw || "null"), back = 0;
+    if (!p || !p.data || typeof p.data !== "object") return;
+    Object.keys(p.data).forEach(function (k) { if (S.data[k] === undefined && p.data[k] != null) { S.data[k] = p.data[k]; back++; } });
+    if (back && typeof save === "function") save();
+  } catch (e) { /* nothing saved yet */ }
+})();
 (function () {
   "use strict";
 

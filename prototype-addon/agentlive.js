@@ -470,6 +470,8 @@
     };
     var items = [];
     if (fresh.length) items.push({ who: "leo", title: plural(fresh.length, "new applicant"), tone: "info", badge: "Hiring", sub: fresh.slice(0, 2).map(function (r) { return r.name; }).join(", "), path: "view:applicants" });
+    var wm = L.waiting ? L.waiting() : [];
+    if (wm.length) items.push({ who: "leo", title: plural(wm.length, "applicant email") + " waiting for approval", tone: "need", badge: "Approve", sub: wm.slice(0, 2).map(function (x) { return x[0].name; }).join(", "), path: "view:applicants" });
     if (stuck.length) items.push({ who: "leo", title: plural(stuck.length, "applicant") + " waiting over 5 days", tone: "info", badge: "Hiring", sub: stuck.slice(0, 2).map(function (r) { return r.name + " (" + r.st + ")"; }).join(", "), path: "view:applicants" });
     return { agents: { leo: leo }, items: items };
   });

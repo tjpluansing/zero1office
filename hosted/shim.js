@@ -716,6 +716,10 @@
 
   /* ---------- start the app once signed in ---------- */
   function runApp(patches) {
+    // The app's own start-up saves before the add-ons run, and its load() keeps only the data it knows, so add-on
+    // data (Applicants, Renewals, Licenses, HR...) would be lost. addon.js restores it from this copy taken first.
+    window.Z1_SAVED = {};
+    try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (/^zero1office-mock:/.test(k)) window.Z1_SAVED[k] = localStorage.getItem(k); } } catch (e) { /* nothing saved yet */ }
     var list = Array.prototype.slice.call(document.querySelectorAll('script[type="text/z1-app"]'));
     list.forEach(function (old) {
       var s = document.createElement("script"), txt = old.textContent;
