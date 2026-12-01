@@ -27,7 +27,7 @@ const CASES = [
     const inv = Z1Host.sb.functions.invoke;
     Z1Host.sb.functions.invoke = function (name, o) {
       if (name !== 'z1-outlook') return inv.apply(this, arguments);
-      const bd = o.body; window.__ol.push({ action: bd.action, name: bd.name, inline: bd.inline });
+      const bd = o.body; if (bd.html) window.__olHtml = bd.html; window.__ol.push({ action: bd.action, name: bd.name, inline: bd.inline });
       if (bd.action === 'create') return Promise.resolve({ data: { id: 'AAMkTestDraftId0000000001', webLink: '' }, error: null });
       if (bd.action === 'upload') return Promise.resolve({ data: { uploadUrl: 'https://outlook.office.com/api/v2.0/upload/x' }, error: null });
       return Promise.resolve({ data: { ok: true }, error: null });
@@ -47,6 +47,7 @@ const CASES = [
     await p.waitForFunction(() => S.data.approvals && S.data.approvals.some(a => a.pg && a.state === 'waiting'), null, { timeout: 60000 });
     await p.evaluate(() => { S.data.approvals.find(a => a.pg && a.state === 'waiting').state = 'approved'; });
     await p.waitForFunction(() => /email is in Karla's Outlook Drafts/.test(document.querySelector('#content').innerText), null, { timeout: 120000 });
+    if (c.opt) { const body = await p.evaluate(() => (window.__olHtml || '')); ok(c.opt === 'starter' ? /headcount of 3–9 employees/.test(body) : /headcount of 10–99 employees/.test(body), label + ': email says ' + (c.opt === 'starter' ? '3–9' : '10–99') + ' employees'); }
     const names = await p.evaluate(() => window.__ol.filter(x => (x.action === 'attach' && !x.inline) || x.action === 'upload').map(x => x.name));
     const txt = await p.evaluate(() => document.querySelector('#content').innerText);
     console.log('   ' + label + ':', names.join(' | '));
