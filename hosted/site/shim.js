@@ -7,7 +7,9 @@
    - claude.use("assets") -> private storage bucket "files", served at /_blob/<id> by sw.js
    - each page's saved records (browser storage keys starting zero1office / z1) are shared through app_docs
      ls/<key>/..., so everyone sees the same SOAs, renewals, lists and HR records
-   - mcp, sample (AI) and dictation are not here yet (phases 2 and 3): use() resolves null and the app says so.
+   - claude.use("sample") -> the z1-ai server function: Claude, ChatGPT or Gemini, picked in Settings > AI brain
+   - mcp and dictation are not here yet (phase 3): use() resolves null and the app says so.
+   - Z1Host.outlook -> the z1-outlook server function: Outlook drafts in karla@ with the files attached (Proposal generator)
    The app's own <script> tags are turned off by build.sh (type="text/z1-app") and run here once ready.
    DEMO | LIVE: visitors who aren't signed in land on a demo with sample records held in the tab's memory (no database
    calls, no reading of real browser storage). LIVE opens sign-in. Super Admins pick the demo's pages, or turn it off,
@@ -208,7 +210,7 @@
       return H.sb.storage.from("files").list("", { limit: 1000 }).then(function (r) {
         if (r.error) throw { code: "unavailable", message: r.error.message };
         var used = 0, list = (r.data || []).map(function (o) { var m = o.metadata || {}; used += m.size || 0; return { id: o.name, url: "/_blob/" + o.name, sizeBytes: m.size || 0, contentType: m.mimetype || "" }; });
-        return { assets: list, usage: { bytes: used } };
+        return { assets: list, usage: { bytes: used, maxBytes: 1024 * 1024 * 1024 } }; // Supabase Free plan: 1 GB of file storage
       });
     },
     delete: function (id) { return H.sb.storage.from("files").remove([id]).then(function (r) { if (r.error) throw { code: "unavailable", message: r.error.message }; }); },
@@ -224,7 +226,7 @@
       MEMFILES[id] = { id: id, url: url, sizeBytes: blob.size, contentType: type };
       return Promise.resolve(MEMFILES[id]);
     },
-    list: function () { var l = Object.keys(MEMFILES).map(function (k) { return MEMFILES[k]; }); return Promise.resolve({ assets: l, usage: { bytes: l.reduce(function (a, x) { return a + x.sizeBytes; }, 0) } }); },
+    list: function () { var l = Object.keys(MEMFILES).map(function (k) { return MEMFILES[k]; }); return Promise.resolve({ assets: l, usage: { bytes: l.reduce(function (a, x) { return a + x.sizeBytes; }, 0), maxBytes: 1024 * 1024 * 1024 } }); },
     delete: function (id) { delete MEMFILES[id]; return Promise.resolve(); },
   });
 
@@ -239,9 +241,62 @@
   });
   var PERMS = Object.freeze({ state: function () { return Promise.resolve("denied"); }, request: function () { return Promise.resolve({}); }, manage: function () { return Promise.reject({ code: "unavailable" }); } });
 
+  /* ---------- AI brain: claude.use("sample") through the z1-ai server function (Paolo, 2026-11-27: "I also want the
+     option connect different AI's such as Chatgpt etc."). The office picks Claude, ChatGPT or Gemini in Settings >
+     AI brain; keys stay in Supabase secrets. No AI in the demo, and none until a key is added. ---------- */
+  var aiStat = null;
+  function aiInvoke(body) {
+    return H.sb.functions.invoke("z1-ai", { body: body }).then(function (r) {
+      if (r.error) return (r.error.context && r.error.context.json ? r.error.context.json() : Promise.resolve({})).then(function (b) { throw { code: (b && b.code) || (r.error.context && r.error.context.status === 429 ? "rate_limited" : "upstream_error"), message: (b && b.error) || "The AI didn't answer." }; }, function () { throw { code: "upstream_error", message: "The AI didn't answer." }; });
+      return r.data;
+    });
+  }
+  function parseJson(t) {
+    t = String(t || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+    try { return JSON.parse(t); } catch (e) { /* look for the first object or array */ }
+    var a = t.search(/[{[]/), b = Math.max(t.lastIndexOf("}"), t.lastIndexOf("]"));
+    if (a > -1 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { /* fall through */ } }
+    throw { code: "upstream_error", message: "The AI's answer wasn't in the expected format." };
+  }
+  H.ai = {
+    status: function (fresh) {
+      if (H.demo || !H.sb) return Promise.resolve(null);
+      if (!aiStat || fresh) aiStat = aiInvoke({ op: "status" }).catch(function (e) { aiStat = null; throw e; });
+      return aiStat;
+    },
+    ask: function (input, o) {
+      o = o || {};
+      var body = { op: "ask", input: input, tier: o.modelTier || "default" };
+      if (o.provider) body.provider = o.provider;
+      if (o.model) body.model = o.model;
+      return aiInvoke(body);
+    },
+  };
+  function sampleFn() {
+    var f = function (input, opts) {
+      return H.ai.ask(input, opts).then(function (d) {
+        var t = String(d && d.text || "");
+        if (opts && typeof opts.onText === "function") { try { opts.onText({ text: t, delta: t }); } catch (e) { /* page callback */ } }
+        return { text: t, truncated: false, modelApplied: d && d.model };
+      });
+    };
+    f.json = function (input, opts) { return f(input, opts).then(function (r) { return parseJson(r.text); }); };
+    f.limits = function () { return Promise.resolve({ images: false }); };
+    return Object.freeze(f);
+  }
+  var SAMPLE = null;
+
   window.claude = Object.freeze({
     use: function (name) {
       return new Promise(function (res) {
+        if (name === "sample") {
+          var goAi = function () {
+            if (H.demo) return res(null);
+            H.ai.status().then(function (st) { res(st && st.provider ? (SAMPLE = SAMPLE || sampleFn()) : null); }, function () { res(null); });
+          };
+          if (H.ready) setTimeout(goAi, 0); else (H.waiting = H.waiting || []).push(goAi);
+          return;
+        }
         var go = function () { res(name === "db" ? DB : name === "assets" ? (H.demo ? DEMO_ASSETS : ASSETS) : name === "downloads" ? DOWNLOADS : name === "permissions" ? PERMS : null); };
         if (H.ready) setTimeout(go, 0); else (H.waiting = H.waiting || []).push(go);
       });
@@ -609,6 +664,41 @@
     [/\bPaolo's\b/g, "the Admin's"], [/\bPaolo\b/g, "the Admin"],
   ];
   function noPaolo(txt) { NO_PAOLO.forEach(function (p) { txt = txt.replace(p[0], p[1]); }); return txt; }
+
+  /* LIVE shows real data only (Paolo, 2026-11-27: "This is a sample data. Why is it still in the live dashboard?").
+     The 3D office page carries its own sample approvals, inbox, task lines and scores, and the app has a few sample
+     sentences. In LIVE they are swapped out before the scripts run; the demo keeps them. */
+  var LIVE_PATCHES = [
+    [/ Nico found 212 new SMEs, Maya finished the Northpoint proposal, Gia submitted 6 new hires, and Rina solved 4 member requests\./, ""],
+    [/<p><b>At risk:<\/b> Seaside Family Clinic[^<]*<\/p><p><b>Tomorrow:<\/b> Northpoint walkthrough[^<]*<\/p>/, ""],
+    [/so those numbers below stay samples until they come in through Billing &amp; SOA\./, "so those numbers below stay at zero until they come in through Billing &amp; SOA."],
+  ];
+  var OFFICE_LIVE_PATCHES = [
+    // sample approvals ("Northpoint Logistics: 3-tier HMO proposal" and three more): real ones come from the app
+    [/"ap": \[\{[^\]]*\]/, '"ap": []'],
+    // sample "now" lines and KPI counts on every agent: the app sends the real ones
+    [/"now": "[^"]*"/g, '"now": "Ready for work"'],
+    [/"kc": \d+/g, '"kc": 0'],
+    [/done:Math\.floor\(rnd\(3,11\)\),kc:e\.kc,/, "done:0,kc:0,"],
+    // the inbox tray held three sample items and pretend finished work; LIVE starts it empty
+    [/if\(!S\.inbox\.length\)S\.inbox=\[[^\]]*\];/, "S.inbox=[];S.apDone={};"],
+    // agents keep walking and working, but don't pretend to finish work, score it or drop it in the tray
+    [/const title=a\.task\.t;a\.done\+\+;a\.kc\+\+;log\(a,"Finished: "\+title\);/, "a.task.p=0;setPlan(a,seatSteps(a).concat([{t:\"work\",dur:rnd(10,18)}]));return;"],
+    // small talk that named sample clients
+    [/"Who's on the Northpoint file\?"/, '"Anything you need from me?"'],
+    [/\["Quick question on the Northpoint file\?","Sure, sending it now\."\]/, '["Quick question on this one?","Sure, go ahead."]'],
+    [/\["The client said yes!","Nice work!"\]/, '["Coffee later?","Sure!"]'],
+    [/\["Which plan fits a 25-person clinic\?","Plus, by a mile\."\]/, '["Got a minute?","Give me five."]'],
+    [/e\.g\. Get Owen started on the Seaside renewal/, "e.g. Ask Owen which renewals are due this month"],
+  ];
+  function officeLive() {
+    var el = document.getElementById("officeSrc"); if (!el) return;
+    var txt = el.textContent;
+    OFFICE_LIVE_PATCHES.forEach(function (p) { txt = txt.replace(p[0], p[1]); });
+    el.textContent = txt;
+  }
+  H.LIVE_PATCHES = LIVE_PATCHES; H.OFFICE_LIVE_PATCHES = OFFICE_LIVE_PATCHES;
+
   function startDemo() {
     stepDone();
     H.demo = true; H.email = DEMO_EMAIL; H.provider = "demo";
@@ -669,7 +759,7 @@
         stepDone();
         nativeSet.call(localStorage, "zero1office-auth:v1", JSON.stringify({ email: email }));
         H.ready = true; (H.waiting || []).forEach(function (f) { f(); }); H.waiting = [];
-        listen(); hideScreen(); runApp(); modeSwitch(); settingsCard();
+        listen(); hideScreen(); officeLive(); runApp(LIVE_PATCHES); modeSwitch(); settingsCard();
         fetchDoc("meta/demo").then(function (row) {
           if (!row) return;
           H.demoCfg = normCfg(row.data); cacheCfg(H.demoCfg); var w = $("z1mode"); if (w) w.remove(); modeSwitch();
@@ -693,6 +783,35 @@
       if (r.error) return (r.error.context && r.error.context.json ? r.error.context.json() : Promise.resolve({})).then(function (b) { throw { message: (b && b.error) || "The search failed. Try again." }; }, function () { throw { message: "The search failed. Try again." }; });
       return { payload: r.data };
     });
+  };
+
+  /* ---------- Outlook drafts with files attached, through the z1-outlook server function (Paolo, 2026-12-01) ----------
+     Proposal generator: make the draft in karla@ask-karla.com, then add each file one at a time (files over 3 MB go up
+     in parts through an Outlook upload session). Drafts only: nothing is ever sent from here. */
+  function olCall(body) {
+    if (H.demo) return Promise.reject({ message: "Outlook drafts aren't available in the demo. Click LIVE and sign in." });
+    return H.sb.functions.invoke("z1-outlook", { body: body }).then(function (r) {
+      if (r.error) return (r.error.context && r.error.context.json ? r.error.context.json() : Promise.resolve({})).then(function (b) { throw { status: r.error.context && r.error.context.status, message: (b && b.error) || "Outlook didn't answer." }; }, function () { throw { status: r.error.context && r.error.context.status, message: "Outlook didn't answer. Is z1-outlook deployed?" }; });
+      return r.data;
+    });
+  }
+  function blobB64(blob) {
+    return new Promise(function (ok, no) { var fr = new FileReader(); fr.onload = function () { var u = String(fr.result); ok(u.slice(u.indexOf(",") + 1)); }; fr.onerror = no; fr.readAsDataURL(blob); });
+  }
+  var OL_SMALL = 3 * 1024 * 1024, OL_PART = 3 * 1024 * 1024; // a part under Outlook's 4 MB limit, a multiple of 3 for base64
+  H.outlook = {
+    create: function (m) { return olCall({ action: "create", to: m.to, cc: m.cc || "", subject: m.subject, html: m.html }); },
+    attach: function (id, f) { // f: {name, type, blob, inline, cid}
+      var type = f.type || (f.blob && f.blob.type) || "application/octet-stream";
+      if (f.blob.size <= OL_SMALL) return blobB64(f.blob).then(function (c) { return olCall({ action: "attach", id: id, name: f.name, type: type, b64: c, inline: !!f.inline, cid: f.cid || "" }); });
+      return olCall({ action: "upload", id: id, name: f.name, type: type, size: f.blob.size }).then(function (s) {
+        var chain = Promise.resolve();
+        for (var at = 0; at < f.blob.size; at += OL_PART) (function (a) {
+          chain = chain.then(function () { return blobB64(f.blob.slice(a, a + OL_PART)); }).then(function (c) { return olCall({ action: "chunk", uploadUrl: s.uploadUrl, start: a, size: f.blob.size, b64: c }); });
+        })(at);
+        return chain;
+      });
+    },
   };
 
   /* ---------- admin actions for Settings > Users ---------- */

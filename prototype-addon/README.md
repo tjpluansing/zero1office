@@ -59,3 +59,90 @@ v80 (built, waiting on the office thread's Google publish): App health part 2 in
 
 - **v88 (2026-11-25):** proposals are now drafted automatically once approved (Maya's check plus your Approve), once per proposal, with "Create draft" kept as a retry. Proposals are Outlook-only from karla@ask-karla.com (Paolo: "All proposals should be sent using karla@ask-karla.com"). Before drafting, the page calls Microsoft 365 `get_me` and flags a draft that landed in someone else's mailbox. The Gmail draft code stays but isn't offered.
 - **v90 (2026-11-25):** the Microsoft 365 connector can't attach files, so each brochure or primer can carry a OneDrive link (Add a link, https only, saved once in the db doc `meta/filelinks`) that goes into the draft body above the sign-off. "Save all files (.zip)" saves the unlinked files, the client's proposal PDF always included, as one zip (JSZip 3.10.1).
+
+- **Several calendars and all-day events (2026-11-27, gcal.js rewritten):** the Calendar page has a "Show" row of checkboxes, one per calendar: the Office calendar (the app's own events), every Google calendar that `list_calendars` returns (yours, shared, subscribed), your own Outlook calendar, other calendars in your Outlook by name (`calendarName`, stored in `liveCfg().calNames`), and other people's Outlook calendars (the existing `liveCfg().cal` list, `calendarOwnerEmail`). Ticks are kept in localStorage `zero1office:cal:show`; by default Office, the main Google calendar and your own Outlook calendar are on. Each outside calendar gets its own colour (ev-x0..ev-x7) and its events open in Google or Outlook. Outlook is paged 25 at a time, up to 150 events per month view. Accesses gets a "Calendars" card listing them all with the same checkboxes and Add forms. The Add/Edit event form has an "All day" box (events get `allDay:true`, `tm:"00:00"`), and all-day events from Google and Outlook show on every day they cover. Everything outside the app stays read-only. `window.Z1GCal` (upcoming, on) is unchanged for Dom's live work.
+## Ask Kara, the Jarvis-like assistant (`kara.js`, appended last, after agentlive.js)
+
+Paolo, 2026-11-26: "Yes" to a Jarvis-like assistant; 2026-11-27: "lets go back to making Kara like Jarvis".
+Kara (Chief of Staff, id `aria`) is the assistant: "Ask Kara" in the top bar, Ctrl+K / Cmd+K, or the microphone.
+
+- "Brief me" / "What's pending?": Approvals, Content approvals, Inbox items needing your OK, To do, today and tomorrow's
+  events (office + `window.Z1GCal`), and every live agent's "needs you" rows through `window.Z1Live.build()` (added to
+  addon.js; the same data as "From your trackers"). Rows open their page.
+- "Who's free?", "How's the team?", "What is Nina doing?": from each agent's real status and work (S.team).
+- "Open renewals", "Ask Maya to …" (`giveTask`), "Add to do: …". Kara shows the step and waits for Do it / Enter
+  (a typed "open" runs straight away). Pages are limited to what the person may open (`Z1Users.allowed`).
+- Anything else goes to the AI (sample) with counts, page names and agent names, roles and busy/free only. On
+  app.ask-karla.com that is whichever AI is picked in Settings > AI brain (`aibrain.js`).
+- Speaks up on her own: a daily briefing card the first time each person opens the app each day, and a nudge card
+  when a new approval or a new "needs you" item appears (checked every 30 s). Both can be switched off in the bar.
+- Voice: the dictation capability on claude.ai, else the browser's SpeechRecognition (Chrome, Edge), so the
+  microphone also works on app.ask-karla.com. "Read replies aloud" uses tts if declared, else speechSynthesis.
+- Guardrails: never sends, posts or pays; outbound tasks say they wait in Approvals for Karla; only Super Admins (and
+  the old Agent account) hand out any task, others follow-ups only; every action logged in `zero1office:kara:log:v1`
+  (shared on the hosted app) and Kara's feed. Personal switches use `ak-kara-*` keys (not shared).
+- Floating Kara (2026-11-27, "Create a floating talking Kara when she is talking"): whenever she speaks (briefing,
+  nudges, answers) her face floats in a corner with pulsing rings, sound bars and a typed caption, in time with the
+  voice when "Read replies aloud" is on. Drag her anywhere (position kept in `ak-kara-pos`, kept on screen and the
+  caption flips side on the right half), click her to open the bar, ✕ to hide; she fades 7 s after she stops. With
+  the bar open, her face in the bar animates instead. Switch: "Floating Kara". Reduced motion: no animation.
+- Always on screen + talking mouth (2026-11-30, "always show floating "Kara"" and "Make her mouth move when she is
+  talking"): once signed in she stays in her corner on every page with a "Kara" name tag; click her to open Ask Kara.
+  Her caption shows only while she talks and folds 7 s after. ✕ stops her talking but keeps her on screen. Hidden only
+  while the Ask Kara bar is open, before sign-in, or with "Floating Kara" off. While she talks a mouth drawn over her
+  lips opens and closes (floating face and the bar avatar; picture avatars only; held half-open with reduced motion).
+- No capability changes.
+
+## AI brain (`aibrain.js`, Settings > AI brain, Super Admins only)
+
+Paolo, 2026-11-27: "I also want the option connect different AI's such as Chatgpt etc."
+Pick Claude, ChatGPT or Gemini for Ask Kara and the live AI-employee chat replies. On app.ask-karla.com the choice is
+saved in `meta/ai` and `hosted/functions/z1-ai` calls that AI with its key from Supabase secrets (keys never reach the
+browser); each AI has a Test button and an optional model name. On claude.ai the AI is always Claude, and the page
+says so.
+
+## Proposals log (`proplog.js`, Numbers > Proposals)
+
+Paolo, 2026-11-27: "Under numbers, then proposals, that dashboard is not updating. Up to now, it's open proposals are 0."
+The dashboard only read the built-in `PROPOSALS` list (empty in LIVE) and the Proposal generator never wrote to it.
+Now `propgen.js` calls `Z1PropLog.add(o, approval)` when a proposal passes the check, and `Z1PropLog.stage(id, "Sent")`
+when its draft is made. Rows live in the shared db doc `meta/proposals` `{list:[...]}` (claude.ai db, or app_docs on
+app.ask-karla.com), so the whole team sees them. Stage follows the approval: Waiting for you, Drafting (approved or
+changes asked), Sent; a declined one is dropped; regenerating the same proposal replaces it. Kept: client or company
+name, type, company, plan, lives, lowest yearly premium, owner, date. No emails, ages or phone numbers.
+Test: `hosted/tests/proposals_log_e2e.cjs`. Keep `proplog.js` appended last (after `kara.js`). No capability changes.
+
+## Billing emails (`addon.js`, Billing & SOA, app.ask-karla.com)
+
+Paolo, 2026-11-27: "Adjust the dashboard based on the available data in the emails of SOA and Billing to be more accurate", from Jan 1, 2026.
+`hosted/gmail-sync/Code.gs` (Google Apps Script inside karlaluansing.maxicare@gmail.com, every 30 minutes, read-only) sends Maxicare
+billing statements, receipts, suspension notices and "Pending SOA" follow-ups to the `z1-mail` edge function
+(`hosted/functions/z1-mail/index.ts`), which reads the PDFs and saves only billing fields as db docs `mailbill/<id>`.
+addon.js applies them once each: statements fill blank SOA fields (amount, dates, coverage, CWT, net of tax); receipts mark the
+matching unpaid SOA(s) paid with the AR number, and a CWT line records the 2307; notices flag the account's unpaid SOAs.
+Receipts that match nothing are matched by hand ("Match receipts"). On claude.ai nothing syncs, so the old "Find SOAs in Gmail" stays.
+Tests: `hosted/tests/mail_parse_test.cjs`, `hosted/tests/billing_mail_e2e.cjs`.
+
+## Insurer knowledge base (kb.js, 2026-11-30)
+
+Paolo: "lets create a knowledge base for each company". `kb.js` (appended last, after proplog.js) adds Settings > Knowledge base and gives Ask Kara real answers about each insurer (Maxicare, Medicard, Intellicare, IMS, KHL, FWD and any company added under Companies).
+
+- Nine topics per insurer: Plans & benefits, Rates, Requirements & enrollment, Accredited providers, Proposal templates, Exclusions & pre-existing conditions, Claims/LOA & reimbursement, Contacts & turnaround, Commission & payment. The page shows which are covered and what to gather for the rest.
+- Built in: `data/kb/maxicare.json` and `data/kb/ask-karla.json`, made by `data-src/build_kb.py /mnt/project-files prototype-addon/data/kb` from Karla's MyMaxicare brochure, primer with rates, application form, PCCs guide, Corporate Standard Plan and PCAF, plus the transcribed supporting-documents and dependent-hierarchy screens (`data-src/kb/*.md`). Publish them with the page at `kb/maxicare.json` and `kb/ask-karla.json`. Proposal .docx files are left out on purpose: they carry client names.
+- Rates come from the Proposal generator's tables (`window.Z1PG_DATA`, added to propgen.js); providers from `providers.json` / `doctors.json`. One source each.
+- Uploads: PDF (with text), Word, PowerPoint, Excel, CSV or text per insurer and topic. The file goes to Settings > Files > Knowledge base; its text is read in the browser (pdf.js 3.11.174, SheetJS 0.18.5, JSZip 3.10.1 from cdnjs), cut into passages and saved as an asset; the db collection `kb` indexes it ({ins, cat, kind: file|note, name, file, asset, text, textUrl, chunks, chars, at, by, byEmail}). Typed notes go in the same collection. Super Admins or the person who added it can remove an item.
+- Answers (`Z1KB.answer(question, ai, history)`): rates and plan fit by age and budget from the rate tables; accredited hospitals, clinics, dental clinics, PCCs and doctors by city or specialty from the lists; everything else from the best matching passages (BM25). With any AI from Settings > AI brain, the AI answers from those passages only and cites them; without one, Kara shows the passages. kara.js routes insurer questions here (`Z1KB.wants`) before its general AI fallback.
+- Product, provider and process information only: no client applications, IDs, member lists or medical records.
+
+- **clientstats.js (2026-11-30, Paolo: "Make sure Client Stats is always updated. Add a Refresh Button."):** appended last. Fills the global `CLIENTS` from db `mailbill` (statements + breakdowns from Karla's Maxicare Gmail) and the Billing & SOA tracker, rebuilt on every Client stats render and on each new email; a bar with Refresh, sync time and notes; "Fix account types" saved to `meta/clienttypes`. Does nothing in the hosted demo. Test: `hosted/tests/clientstats_e2e.cjs`.
+
+## Dashboards: money flow, fit to data, motion (2026-11-30)
+
+- Billing & SOA opens with the Maxicare money flow from Karla's Gmail: billed, collected, commission received and
+  still unpaid, for the last 30 days, this month or this year. Below that is a "Needs action" list, which shows only
+  the items that have something in them, and a month-by-month chart with one column per month that has emails.
+- Rows and columns follow the data. Empty SOA stages and empty aging rows are hidden. The Provider and Flags columns
+  only appear when they say something. In Client stats, zero rows, empty renewal steps, Lives and Benefit tiles with
+  no data, and empty Lives, Plan and Benefit columns are left out (`fit()` in clientstats.js).
+- `motion.js` (appended last): when a page opens, cards ease in, big numbers count up and bars grow. A number
+  animates again only when it changes. Nothing moves when the system asks for reduced motion.

@@ -77,6 +77,9 @@
     }); }); });
   })();
 
+  // Shared with the insurer knowledge base (kb.js) so Ask Kara quotes the same MyMaxicare rates as the generator.
+  window.Z1PG_DATA = { plans: PLANS, brackets: BRACKETS, rates: RATES, riders: RIDERS, quarterly: quarterly, maxAge: 60 };
+
   /* ---------- ages ---------- */
   // The Individual and Family forms ask for age in years (Paolo, 2026-11-24): 0 means under one year old.
   function ageYears(v, who) {
@@ -563,6 +566,25 @@
     "Maxicare_Corporate_Standard Plan": "files/corp/corporate-standard-plan.pdf",
     "Maxicare_Prospective Corporate Account Form (PCAF)": "files/corp/pcaf.pdf",
   };
+  // app.ask-karla.com ships the rest of Karla's standard files in files/std (Paolo, 2026-12-01: the Prepaid proposal was left
+  // for manual attaching), so every product's files go into the Outlook draft. claude.ai keeps its own published files.
+  var STD_PATHS = {
+    "Maxicare_Prepaid Health Cards_2026_Proposal": "files/std/maxicare-prepaid-health-cards-2026-proposal.pdf",
+    "Maxicare_SME_MPlus Plan_Rated Proposal": "files/std/maxicare-sme-mplus-plan-rated-proposal.pdf",
+    "Maxicare_SME_MPlus Plan_Standard Proposal": "files/std/maxicare-sme-mplus-plan-standard-proposal.pdf",
+    "Maxicare_SME_MPlus Plan_Template": "files/std/maxicare-sme-mplus-plan-template.xlsx",
+    "Maxicare_SME_MPlus-10-19Group Plan_Standard Proposal": "files/std/maxicare-sme-mplus-10-19group-plan-standard-proposal.pdf",
+    "Maxicare_SME_MPlus-20-99Small Plan_Standard Proposal": "files/std/maxicare-sme-mplus-20-99small-plan-standard-proposal.pdf",
+    "Maxicare_SME_Starter Plan_Standard Proposal": "files/std/maxicare-sme-starter-plan-standard-proposal.pdf",
+    "Maxicare_SME_Starter Plan_Template": "files/std/maxicare-sme-starter-plan-template.xlsx",
+    "OPTION 1_Maxicare_SME_MPlus Plan_Standard Proposal": "files/std/option-1-maxicare-sme-mplus-plan-standard-proposal.pdf",
+    "OPTION 1_Maxicare_SME_MPlus Plan_Template": "files/std/option-1-maxicare-sme-mplus-plan-template.xlsx",
+    "OPTION 2_Maxicare_CORP_Primer": "files/std/option-2-maxicare-corp-primer.pdf",
+  };
+  if (window.Z1Host) Object.keys(STD_PATHS).forEach(function (k) { if (!SME_PATHS[k]) SME_PATHS[k] = STD_PATHS[k]; });
+  // The name a file goes out with: its label plus the extension of the file behind it.
+  function withExt(n, path) { var m = /(\.[a-z0-9]+)$/i.exec(String(path || "").replace(/\.b64\.txt$/, "")); return m && !/\.[a-z0-9]{2,4}$/i.test(n) ? n + m[1] : n; }
+  function std(n, extra) { var pth = SME_PATHS[n] || ""; var f = { path: pth, name: withExt(n, pth), label: n, missing: !pth }; for (var k in extra || {}) f[k] = extra[k]; return f; }
   var SME_EXT = { "Maxicare_Corporate_Standard Plan": ".pdf", "Maxicare_Corporate Set Up_Template": ".xlsx", "Maxicare_Prospective Corporate Account Form (PCAF)": ".pdf" };
   // Maxicare Corporate (Paolo, 2026-11-25), in his order
   // A file uploaded in Settings > Files and linked to an attachment slot replaces the built-in one (Paolo, 2026-11-25).
@@ -589,7 +611,7 @@
   function prepaidFiles() {
     return fromRepo([
       { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
-      { path: "", name: "Maxicare_Prepaid Health Cards_2026_Proposal", label: "Maxicare_Prepaid Health Cards_2026_Proposal", missing: true },
+      std("Maxicare_Prepaid Health Cards_2026_Proposal"),
     ]);
   }
   // Maxicare MPlus vs Corporate (Paolo, 2026-11-25), in his order. Each OPTION file has its own attachment slot
@@ -600,9 +622,9 @@
     return fromRepo([
       { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
       { path: MX_FILES[2][0], name: MX_FILES[2][1], label: "Maxicare_PCCs_and_Other_Services" },
-      { path: "", name: L[0], label: L[0], slots: [L[0], mp.prop], prefix: "OPTION 1_", missing: true },
-      { path: "", name: L[1], label: L[1], slots: [L[1], mp.tpl], prefix: "OPTION 1_", missing: true },
-      { path: "", name: L[2], label: L[2], slots: [L[2]], missing: true },
+      std(L[0], { slots: [L[0], mp.prop], prefix: "OPTION 1_" }),
+      std(L[1], { slots: [L[1], mp.tpl], prefix: "OPTION 1_" }),
+      std(L[2], { slots: [L[2]] }),
       { path: "files/corp/corporate-set-up-template.xlsx.b64.txt", b64: true, mime: X, name: L[3] + ".xlsx", label: L[3], slots: [L[3], "Maxicare_Corporate Set Up_Template"], prefix: "OPTION 2_" },
       { path: SME_PATHS["Maxicare_Corporate_Standard Plan"], name: L[4] + ".pdf", label: L[4], slots: [L[4], "Maxicare_Corporate_Standard Plan"], prefix: "OPTION 2_" },
       { path: SME_PATHS["Maxicare_Prospective Corporate Account Form (PCAF)"], name: L[5] + ".pdf", label: L[5], slots: [L[5], "Maxicare_Prospective Corporate Account Form (PCAF)"], prefix: "OPTION 2_" },
@@ -621,8 +643,8 @@
     return fromRepo([
       { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
       { path: MX_FILES[2][0], name: MX_FILES[2][1], label: "Maxicare_PCCs_and_Other_Services" },
-      { path: SME_PATHS[opt.prop] || "", name: opt.prop, label: opt.prop, missing: !SME_PATHS[opt.prop] },
-      { path: SME_PATHS[opt.tpl] || "", name: opt.tpl, label: opt.tpl, missing: !SME_PATHS[opt.tpl] },
+      std(opt.prop),
+      std(opt.tpl),
     ]);
   }
   function filesFor(co, type) { return (FILES[co + "|" + type] || []).map(function (f) { return { path: f[0], name: f[1], label: f[2] }; }); }
@@ -684,6 +706,14 @@
     "<p>If you have any questions or need clarifications, please feel free to reach out to me at 0977 217 6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>I would be happy to assist you in identifying the most suitable healthcare protection option based on your needs and budget.</p>" +
     "<p>Thank you, and I look forward to assisting you with your healthcare protection needs.</p>" + KARLA_SIGNATURE;
+  // Paolo, 2026-12-01: every link in the proposal emails is clickable. The two working files point at the Google Sheet
+  // Karla's own SME emails link to (her Maxicare Gmail, Nov 2026). Used by the SME and MPlus vs Corporate emails.
+  var WORKING_FILE = "https://docs.google.com/spreadsheets/d/1Lx2NgTjXna-jdp71AuzLv_i7G6V6e4C4FREnm8iyCWs/edit?gid=644421052#gid=644421052";
+  var QUICK_LINKS = "<p><b>QUICK LINKS &amp; RESOURCES</b></p><ul>" +
+    "<li>Maxicare Website: <a href=\"https://www.maxicare.com.ph/#care-center\">List of Accredited Provider Hospitals/Clinics and Doctors</a></li>" +
+    "<li>Working Files: <a href=\"" + WORKING_FILE + "\">List of Accredited Provider Hospitals/Clinics and Doctors</a></li>" +
+    "<li>Maxicare Clinics (PCCs): <a href=\"https://www.maxicare.com.ph/services/visit-locations\">(Contact details, Address, and Operating Hours)</a></li>" +
+    "<li>Working File: <a href=\"" + WORKING_FILE + "\">List of ACU/PEME Providers</a></li></ul>";
   function mvcTemplate(name) { return "<p>Dear " + e(name) + ",</p>" + MVC_BODY; }
   // Karla's Maxicare MPlus vs Corporate email, word for word as Paolo sent it (2026-11-25); "Sir/Madam" becomes the client's name.
   var MVC_BODY = "<p>Good day!</p>" +
@@ -722,8 +752,7 @@
     "<li><b>Proposal Turnaround Time:</b> The Account Officer will prepare and send the formal proposal in a minimum of 10 working days, provided there are no employees or dependents over the standard age limit.</li></ul>" +
     "<p>Attached is the template for the Employee Benefit Setup. This will be helpful if you have not yet provided details of your current HMO coverage, as it will allow us to provide a more accurate quotation.<br>Please fill this out with your chosen benefit preferences and send your BIR Form 2303 so we can verify your registered business type.<br>Additionally, I’ve attached a sample Standard Corporate HMO plan and a list of add-on benefits for your reference.</p>" +
     "<p>Please note that as a Maxicare member, you can enjoy free and unlimited consultations and laboratory procedures exclusively at Maxicare Primary Care Clinics (PCCs).<br>These services availed at PCCs will not be deducted from your Maximum Benefit Limit (MBL).</p>" +
-    "<p><b>List of Accredited Provider Hospitals/Clinics and Doctors</b><br>Working Files: <a href=\"https://docs.google.com/spreadsheets/d/1aOsCNVLq6yVgX11I5e5k23qYom4wIdxaXT27gS6N5YE/edit?gid=2134231315#gid=2134231315\">https://docs.google.com/spreadsheets/d/1aOsCNVLq6yVgX11I5e5k23qYom4wIdxaXT27gS6N5YE/edit?gid=2134231315#gid=2134231315</a><br>Maxicare Website: <a href=\"https://www.maxicare.com.ph/#care-center\">https://www.maxicare.com.ph/#care-center</a></p>" +
-    "<p><b>List of Maxicare Primary Care Clinics (PCCs)</b><br>Maxicare Website: <a href=\"https://www.maxicare.com.ph/services/visit-locations\">https://www.maxicare.com.ph/services/visit-locations</a></p>" +
+    QUICK_LINKS +
     "<p><b>9 Major Hospitals of Maxicare</b></p><ul>" + ["Asian Hospital and Medical Center", "Cardinal Santos Medical Center", "Cebu Doctors University Hospital", "Chong Hua Hospital", "Davao Doctors Hospital", "Makati Medical Center", "St. Luke's Medical Center - Global City", "St. Luke's Medical Center - Quezon City", "The Medical City"].map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" +
     "<p>I'd be happy to discuss our products and programs in greater detail at your most convenient time.<br>When would be a good time to schedule the meeting, this week or next week?</p>" +
     "<p>Should you have any questions or need clarifications, please feel free to contact me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
@@ -762,10 +791,12 @@
     "<p><b>Useful Links:</b></p><ul>" +
     "<li><a href=\"https://www.maxicare.com.ph/services/visit-locations\">Maxicare Primary Care Clinic Locations</a></li>" +
     "<li><a href=\"https://www.maxicare.com.ph/#care-center\">Accredited Hospitals, Clinics, and Doctors</a></li>" +
-    "<li>Working File - List of ACU/PEME Providers</li></ul>" +
+    "<li><a href=\"" + WORKING_FILE + "\">Working File - List of ACU/PEME Providers</a></li></ul>" +
     "<p>Should you have any questions or need further clarification, please feel free to reach out to me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>Thank you, and I look forward to the opportunity to serve as your trusted Health Benefit Solutions Partner.</p>" + KARLA_SIGNATURE;
-  function smeTemplate(name) { return "<p>Dear " + e(name) + ",</p>" + SME_BODY; }
+  // Paolo, 2026-12-01: the Starter plan is for 3-9 employees, so its email says so instead of 10-99.
+  // Paolo, 2026-12-01: MPlus Group is for 10-19 employees and MPlus Small for 20-99, so their emails say so too.
+  function smeTemplate(name, opt) { var b = SME_BODY; if (opt && opt.id === "starter") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 3–9 employees"); else if (opt && opt.id === "group") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 10–19 employees"); else if (opt && opt.id === "small") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 20–99 employees"); return "<p>Dear " + e(name) + ",</p>" + b; }
   // Karla's MaxicarePlus SME email, word for word as Paolo sent it (2026-11-25); "Sir/Madam" becomes the client's name.
   var SME_BODY = "<p>Good day!</p>" +
     "<p>For your review and consideration, I am pleased to present MaxicarePlus, an HMO plan designed for Small and Medium Enterprises (SMEs) with an initial headcount of 10–99 employees.</p>" +
@@ -790,16 +821,12 @@
     "<li>Attached is the Employee Benefit Setup template. This will be helpful if you have not yet provided details of your current HMO coverage, as it will allow us to provide a more accurate quotation.</li>" +
     "<li>Please fill this out with your chosen benefit preferences and send your BIR Form 2303 so we can verify your registered business type.</li></ul>" +
     "<p><b>💡Make the Most of Maxicare Clinics (PCCs)</b><br>Your employees can enjoy unlimited consultations and laboratory procedures at Maxicare PCCs without deductions from their MBL, helping preserve their benefit limits for other covered medical needs.</p>" +
-    "<p><b>QUICK LINKS &amp; RESOURCES</b></p><ul>" +
-    "<li>Maxicare Website: <a href=\"https://www.maxicare.com.ph/#care-center\">List of Accredited Provider Hospitals/Clinics and Doctors</a></li>" +
-    "<li>Working Files: List of Accredited Provider Hospitals/Clinics and Doctors</li>" +
-    "<li>Maxicare Clinics (PCCs): <a href=\"https://www.maxicare.com.ph/services/visit-locations\">(Contact details, Address, and Operating Hours)</a></li>" +
-    "<li>Working File: List of ACU/PEME Providers</li></ul>" +
+    QUICK_LINKS +
     "<p><b>9 Major Hospitals of Maxicare</b></p><ul>" + ["Asian Hospital and Medical Center", "Cardinal Santos Medical Center", "Cebu Doctors University Hospital", "Chong Hua Hospital", "Davao Doctors Hospital", "Makati Medical Center", "St. Luke's Medical Center - Global City", "St. Luke's Medical Center - Quezon City", "The Medical City"].map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" +
     "<p>Should you have any questions or need clarifications, please feel free to reach out to me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>Thank you, and I look forward to partnering with your organization.</p>" + KARLA_SIGNATURE;
   function emailTemplate(k, c, files) {
-    if (k === "mxs") return smeTemplate(c.name);
+    if (k === "mxs") return smeTemplate(c.name, c.opt);
     if (k === "mxc") return corpTemplate(c.name);
     if (k === "mxp") return prepaidTemplate(c.name);
     if (k === "mxv") return mvcTemplate(c.name);
@@ -886,7 +913,7 @@
   }
 
   function smeChecks(o, add, out) {
-    var c = o.c, mvc = o.kind === "mxv", corp = o.kind === "mxc" || mvc, pre = o.kind === "mxp", tOk = o.email === (pre ? prepaidTemplate(c.name) : mvc ? mvcTemplate(c.name) : corp ? corpTemplate(c.name) : smeTemplate(c.name)), tName = pre ? "Karla's Maxicare Prepaid template" : mvc ? "Karla's MPlus vs Corporate template" : corp ? "Karla's Maxicare Corporate template" : "Karla's MaxicarePlus SME template";
+    var c = o.c, mvc = o.kind === "mxv", corp = o.kind === "mxc" || mvc, pre = o.kind === "mxp", tOk = o.email === (pre ? prepaidTemplate(c.name) : mvc ? mvcTemplate(c.name) : corp ? corpTemplate(c.name) : smeTemplate(c.name, c.opt)), tName = pre ? "Karla's Maxicare Prepaid template" : mvc ? "Karla's MPlus vs Corporate template" : corp ? "Karla's Maxicare Corporate template" : "Karla's MaxicarePlus SME template";
     if (pre) add("ok", "Maxicare Prepaid Health Cards (LifesavER and PRIMA) for " + c.name + ".");
     else if (corp) add(c.org ? "ok" : "fail", c.org ? "Company: " + c.org + "." : "No company name.");
     else add(c.opt ? "ok" : "fail", c.opt ? "Plan option: " + c.opt.n + (c.org ? ", for " + c.org : "") + "." : "No plan option picked.");
@@ -949,7 +976,8 @@
     }
     if (dr && dr.via === "gmail") h += '<div class="z1-box" role="status"><b>The email is in your Gmail Drafts, addressed to ' + e(o.to) + '.</b><span class="small">' + (dr.attached ? dr.attached + " of " + o.files.length + " files are already attached" + (dr.attached < o.files.length ? "; attach the rest from the saved files" : "") : "Attach the " + (o.files.length ? o.files.length + " saved files" : "files")) + (dr.sig ? ", and Karla\'s signature image is in place" : "") + '. Check it, then press Send in Gmail.</span>' + (dr.link ? '<a class="btn sm pri" style="justify-self:start" href="' + e(dr.link) + '" target="_blank" rel="noopener">Open the draft in Gmail</a>' : '') + '</div>';
     else if (dr && dr.box && dr.box !== KARLA_BOX) h += '<div class="z1-box" role="alert"><b>Heads up: this draft is in ' + e(dr.box) + '\'s Outlook, not Karla\'s.</b><span class="small">Proposals go out from ' + KARLA_BOX + '. Before sending, set From to ' + KARLA_BOX + ' in Outlook (you need Send As on her mailbox), or reconnect Microsoft 365 in claude.ai as Karla so drafts land in her Outlook.</span></div>';
-    if (dr && dr.flow) h += '<div class="z1-box" role="status"><b>Power Automate is saving the email in Karla\'s Outlook Drafts (' + KARLA_BOX + '), addressed to ' + e(o.to) + ', with all ' + dr.flowN + ' file' + (dr.flowN === 1 ? "" : "s") + ' attached.</b><span class="small">It shows up in Drafts within a minute or two. Open it' + (o.kind !== "generic" ? ", insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature)" : "") + ', check the attachments, then press Send in Outlook. If it isn\'t there after 5 minutes, check the flow\'s run history in Power Automate.</span><a class="btn sm pri" style="justify-self:start" href="https://outlook.office.com/mail/drafts" target="_blank" rel="noopener">Open Outlook Drafts</a></div>';
+    if (dr && dr.hosted) h += '<div class="z1-box" role="status"><b>The email is in Karla\'s Outlook Drafts (' + KARLA_BOX + '), addressed to ' + e(o.to) + ', with ' + dr.hostedN + ' of ' + o.files.length + ' file' + (o.files.length === 1 ? "" : "s") + ' attached' + (dr.hostedSig ? ' and Karla\'s signature image in place' : '') + '.</b><span class="small">' + (dr.hostedMiss.length ? 'Attach these yourself in Outlook (Save all files has them): ' + dr.hostedMiss.map(e).join(", ") + '. ' : '') + (o.kind !== "generic" && !dr.hostedSig ? 'Insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature). ' : '') + 'Open it, check it, then press Send in Outlook.</span><a class="btn sm pri" style="justify-self:start" href="' + e(/^https:\/\//.test(dr.link) ? dr.link : "https://outlook.office.com/mail/drafts") + '" target="_blank" rel="noopener">Open the draft in Outlook</a></div>';
+    else if (dr && dr.flow) h += '<div class="z1-box" role="status"><b>Power Automate is saving the email in Karla\'s Outlook Drafts (' + KARLA_BOX + '), addressed to ' + e(o.to) + ', with all ' + dr.flowN + ' file' + (dr.flowN === 1 ? "" : "s") + ' attached.</b><span class="small">It shows up in Drafts within a minute or two. Open it' + (o.kind !== "generic" ? ", insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature)" : "") + ', check the attachments, then press Send in Outlook. If it isn\'t there after 5 minutes, check the flow\'s run history in Power Automate.</span><a class="btn sm pri" style="justify-self:start" href="https://outlook.office.com/mail/drafts" target="_blank" rel="noopener">Open Outlook Drafts</a></div>';
     else if (dr && dr.via !== "gmail") h += (dr.obErr ? '<div class="z1-box" role="alert">' + e(dr.obErr) + ' Attach the files from Save all files.</div>' : '') + '<div class="z1-box" role="status"><b>The email is in ' + (dr.box === KARLA_BOX ? "Karla\'s Outlook Drafts (" + KARLA_BOX + ")" : "the Outlook Drafts") + ', addressed to ' + e(o.to) + '.</b><span class="small">Open it' + (o.kind !== "generic" ? ", insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature)" : "") + (function () { var n = o.files.filter(function (f) { return !linkOf(f); }).length, l = o.files.length - n; return (n ? ', attach the ' + n + ' saved file' + (n === 1 ? "" : "s") + ' (Save all files gives them as one zip)' : "") + (l ? ', the ' + l + ' linked file' + (l === 1 ? " is" : "s are") + ' already in the email as links' : ""); })() + ', then press Send in Outlook.</span>' + (dr.link ? '<a class="btn sm pri" style="justify-self:start" href="' + e(dr.link) + '" target="_blank" rel="noopener">Open the draft in Outlook</a>' : '') + '</div>';
     if (G.mailErr) h += '<div class="z1-box" role="alert">' + G.mailErr + '</div>';
     h += '<div class="actions">' +
@@ -1024,6 +1052,8 @@
     var cl = window.claude;
     Promise.all([cl && cl.use ? cl.use("mcp") : Promise.resolve(null), via === "gmail" ? gmailParts(o) : null]).then(function (x) {
       var mcp = x[0]; parts = x[1];
+      // app.ask-karla.com has no connectors; its z1-outlook server function makes the draft with every file attached.
+      if (!mcp && via !== "gmail" && window.Z1Host && window.Z1Host.outlook) { box = KARLA_BOX; return hostedDraft(o, cc); }
       if (!mcp) throw { code: "unavailable_here" };
       if (via === "gmail") {
         var gi = { to: [o.to], subject: o.subject, htmlBody: parts.html };
@@ -1053,14 +1083,43 @@
     }).then(function (res) {
       var p = (res && res.payload) || {}, link = p.viewUrl || p.webLink || p.weblink || p.web_link || "";
       if (via === "gmail" && !link && p.id) link = "https://mail.google.com/mail/#drafts";
-      G.sending = false; G.draft = { via: via, link: /^https:\/\//.test(link) ? link : "", attached: parts ? parts.n : 0, sig: parts ? parts.sig : false, box: box, flow: !!p.flow, flowN: p.flowN || 0, obErr: OB.err || "" }; OB.err = "";
-      log("draft"); ap.state = "sent"; ap.when = "Draft in " + app + " " + nowLabel() + " today"; try { save(); } catch (err) { /* optional */ }
+      G.sending = false; G.draft = { via: via, link: /^https:\/\//.test(link) ? link : "", attached: parts ? parts.n : 0, sig: parts ? parts.sig : false, box: box, flow: !!p.flow, flowN: p.flowN || 0, obErr: OB.err || "", hosted: !!p.hosted, hostedN: p.attached || 0, hostedSig: !!p.sig, hostedMiss: p.missed || [] }; OB.err = "";
+      log("draft"); ap.state = "sent"; if (window.Z1PropLog) window.Z1PropLog.stage(ap.id, "Sent"); ap.when = "Draft in " + app + " " + nowLabel() + " today"; try { save(); } catch (err) { /* optional */ }
       G.ghlInfo = ghlInfo(o); clearPersonal(); say("Draft ready in " + app); render(); ghlLog();
     }, function (err) {
       G.sending = false;
       G.mailErr = err && err.code === "unavailable_here" ? app + " can't be reached from this view. Open Zero1Office on claude.ai with " + (via === "gmail" ? "Gmail" : "Microsoft 365") + " connected, or copy the email." : mailError(err, via);
       render();
     });
+  }
+
+  /* ---------- Outlook draft on app.ask-karla.com (Paolo, 2026-12-01) ----------
+     The z1-outlook server function saves the draft in karla@ask-karla.com, then each file goes up one at a time: Karla's
+     signature image inline above "Please consider the environment", then the product's files in order, with the client's
+     proposal PDF among them. A file that doesn't go up is named, so Karla attaches just that one. Nothing is sent. */
+  function hostedDraft(o, cc) {
+    var OL = window.Z1Host.outlook, sigAt = o.kind === "generic" ? -1 : o.html.indexOf("<p>Please consider the environment");
+    var html = sigAt >= 0 ? o.html.slice(0, sigAt) + '<p><img src="cid:z1sig" alt="Karla Luansing, Maxicare" style="max-width:600px;height:auto"></p>' + o.html.slice(sigAt) : o.html;
+    var res = { hosted: true, attached: 0, sig: false, missed: [] }, id = "";
+    say("Saving the draft in Outlook…");
+    return OL.create({ to: o.to, cc: cc, subject: o.subject, html: html }).then(function (d) {
+      id = d.id; res.webLink = d.webLink || "";
+      var chain = Promise.resolve();
+      if (sigAt >= 0) chain = chain.then(function () {
+        return fetch(SIG_IMG).then(function (r) { if (!r.ok) throw 0; return r.blob(); })
+          .then(function (bl) { return OL.attach(id, { name: "Karla Luansing - MAXICARE Email Signature.jpg", type: bl.type || "image/jpeg", blob: bl, inline: true, cid: "z1sig" }); })
+          .then(function () { res.sig = true; }, function () { /* the signature can be inserted in Outlook */ });
+      });
+      o.files.forEach(function (f, i) {
+        chain = chain.then(function () {
+          if (f.missing) { res.missed.push(f.label || f.name); return; }
+          say("Attaching " + (i + 1) + " of " + o.files.length + ": " + f.name);
+          return fileBlob(f).then(function (bl) { return OL.attach(id, { name: f.name, type: bl.type, blob: bl }); })
+            .then(function () { res.attached++; }, function () { res.missed.push(f.label || f.name); });
+        });
+      });
+      return chain;
+    }).then(function () { return { payload: res }; });
   }
 
   /* ---------- GoHighLevel (Paolo, 2026-11-25: proposals go into a "Proposals" pipeline) ----------
@@ -1458,6 +1517,7 @@
         cta: o.files.length ? "Attachments: " + o.files.map(function (f) { return f.name; }).join(", ") : "No attachments" },
       checks: G.review.checks.map(function (x) { return [x.s === "ok" ? "ok" : "watch", x.t]; }) };
     list.unshift(a); o.apId = a.id;
+    if (window.Z1PropLog) window.Z1PropLog.add(o, a); // Numbers > Proposals (proplog.js)
     var ea = byId(a.who); if (ea) addFeed(ea, "Sent for your OK: " + a.doc.head);
     say("Proposal checked by " + G.review.agent.n + ". It's waiting for your OK in Approvals.");
   }
