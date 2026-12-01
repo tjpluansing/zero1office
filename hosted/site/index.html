@@ -13807,13 +13807,80 @@ body.z1-locked .wrap{visibility:hidden}
     if (window.Z1NavFold) window.Z1NavFold.apply();
   }
 
+  /* ---------- pages shown as tabs on another page (Paolo, 2026-12-01: fold the 9 overlapping pages) ----------
+     The first id is the page that stays in the menu; the others become tabs at the top of it. They stay in NAV
+     (so Users > page access, Ask Kara and the menu search still know them) and are only left out when the menu is drawn. */
+  var TABS = [
+    ["approvals", "content"], ["proposals", "propgen"], ["hr", "applicants"], ["reports", "clients"],
+    ["campaigns", "outreach"], ["settings", "company"], ["accesses", "aibrain"], ["kb", "market"]
+  ];
+  // Left out of the menu: Meetings opens from the "Board room" button at the top; Referral partners until Karla has partners or sub-agents.
+  var HIDE = ["meetings"], HIDE_ALWAYS = ["partners"];
+  var HOST = {}; TABS.forEach(function (t) { t.slice(1).forEach(function (id) { HOST[id] = t[0]; }); });
+  function can(id) { try { return !window.Z1Users || !window.Z1Users.allowed || window.Z1Users.allowed(id); } catch (err) { return true; } }
+  function item(id) { var f = null; NAV.forEach(function (g) { g[1].forEach(function (it) { if (it[0] === id) f = it; }); }); return f; }
+  function count(it) { try { return it && it[2] && typeof badgeCount === "function" ? badgeCount(it[2]) : 0; } catch (err) { return 0; } }
+  function skip(id) {
+    if (HIDE_ALWAYS.indexOf(id) > -1) return true;
+    var q = ((document.getElementById("msearch") || {}).value || "").trim();
+    if (q) return false;                                   // searching: every page can be found
+    if (HIDE.indexOf(id) > -1) return true;
+    return !!HOST[id] && can(HOST[id]);                    // a tab, when its main page is open to this person
+  }
+
   regroup();
   var base = renderNav;
   renderNav = function () {
     regroup();
-    base.apply(this, arguments);
+    var saved = NAV.map(function (g) { return g[1]; });
+    NAV.forEach(function (g) { g[1] = g[1].filter(function (it) { return !skip(it[0]); }); });
+    try { base.apply(this, arguments); } finally { NAV.forEach(function (g, i) { g[1] = saved[i]; }); }
+    var nav = document.getElementById("nav");
+    if (nav) {
+      TABS.forEach(function (t) {
+        var b = nav.querySelector('[data-go="' + t[0] + '"]'); if (!b) return;
+        if (HOST[S.view] === t[0] && !b.classList.contains("on")) { b.classList.add("on"); b.setAttribute("aria-current", "page"); }
+        // the main page's badge counts what waits on its tabs too
+        var n = 0; t.forEach(function (id) { if (can(id)) n += count(item(id)); });
+        var bd = b.querySelector(".badge");
+        if (n && !bd) b.insertAdjacentHTML("beforeend", '<span class="badge">' + n + "</span>");
+        else if (n) bd.textContent = n; else if (bd) bd.remove();
+      });
+    }
     addLinks();
   };
+
+  function tabBar() {
+    var c = document.getElementById("content"); if (!c || typeof S === "undefined") return;
+    var old = c.querySelector(":scope > .z1tabs");
+    var host = HOST[S.view] || S.view, fam = TABS.filter(function (t) { return t[0] === host; })[0];
+    var ids = fam ? fam.filter(function (id) { return VIEWS[id] && item(id) && can(id); }) : [];
+    if (ids.length < 2) { if (old) old.remove(); return; }
+    var esc = function (x) { return String(x).replace(/[&<>"]/g, function (ch) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]; }); };
+    var html = ids.map(function (id) {
+      var it = item(id), on = id === S.view, n = count(it);
+      return '<button class="z1tab' + (on ? " on" : "") + '" role="tab" aria-selected="' + on + '" data-go="' + id + '">' + esc(it[1]) +
+        (n ? ' <span class="badge">' + n + "</span>" : "") + "</button>";
+    }).join("");
+    if (old && old.getAttribute("data-k") === S.view + "|" + html.length) return;
+    if (old) old.remove();
+    c.insertAdjacentHTML("afterbegin", '<div class="z1tabs" role="tablist" data-k="' + S.view + "|" + html.length + '">' + html + "</div>");
+  }
+  var tst = document.createElement("style");
+  tst.textContent = ".z1tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 14px;border-bottom:1px solid var(--line,rgba(0,0,0,.12));padding-bottom:0}" +
+    ".z1tab{border:0;background:none;color:var(--muted);font:inherit;font-size:13px;font-weight:600;padding:8px 12px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;display:inline-flex;align-items:center;gap:6px}" +
+    ".z1tab:hover{color:var(--ink)}.z1tab.on{color:var(--brand);border-bottom-color:var(--brand)}.z1tab:focus-visible{outline:2px solid var(--brand);outline-offset:2px}";
+  document.head.appendChild(tst);
+  if (typeof render === "function") {
+    var baseRender = render;
+    render = function () { var r = baseRender.apply(this, arguments); tabBar(); return r; };
+  }
+  // some pages redraw #content on their own; put the tabs back when that happens
+  (function () {
+    var c = document.getElementById("content"); if (!c || !window.MutationObserver) return;
+    var t = null;
+    new MutationObserver(function () { if (!t) t = setTimeout(function () { t = null; tabBar(); }, 0); }).observe(c, { childList: true });
+  })();
 
   // First time this browser sees the new menu: fold Settings so the daily pages are on screen.
   var FIRST = "zero1office:navGroups:v1";
@@ -13827,9 +13894,18 @@ body.z1-locked .wrap{visibility:hidden}
   }
 
   // the menu search box re-draws the menu without going through renderNav, so put the links back after it
-  var ms = document.getElementById("msearch"); if (ms) ms.addEventListener("input", function () { setTimeout(addLinks, 0); });
+  // (and, when the box is cleared, draw the menu again so tabs and hidden pages drop back out)
+  var ms = document.getElementById("msearch");
+  if (ms) ms.addEventListener("input", function () {
+    setTimeout(function () {
+      if (!ms.value.trim()) { renderNav(); return; }
+      var nav = document.getElementById("nav");
+      if (nav) HIDE_ALWAYS.forEach(function (id) { var b = nav.querySelector('[data-go="' + id + '"]'); if (b) b.remove(); });
+      addLinks();
+    }, 0);
+  });
 
-  window.Z1NavGroups = { plan: PLAN, links: LINKS, regroup: regroup };
+  window.Z1NavGroups = { plan: PLAN, links: LINKS, tabs: TABS, regroup: regroup, tabBar: tabBar };
 })();
 </script>
 </body></html>
