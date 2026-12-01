@@ -64,7 +64,8 @@
     NAV.forEach(function (g) { g[1].forEach(function (it) { if (ALWAYS.indexOf(it[0]) < 0 && ADMIN_ONLY.indexOf(it[0]) < 0) out.push({ group: g[0], key: it[0], label: it[1] }); }); });
     return out;
   }
-  function defaultPages() { var t = NAV.filter(function (g) { return g[0] === "Today"; })[0]; return t ? t[1].map(function (it) { return it[0]; }) : []; }
+  // A new person starts with the day-to-day pages (the old "Today" group; the menu was regrouped 2026-12-01).
+  function defaultPages() { var want = ["office", "meetings", "approvals", "content", "inbox", "todo", "propgen"], out = []; NAV.forEach(function (g) { g[1].forEach(function (it) { if (want.indexOf(it[0]) > -1) out.push(it[0]); }); }); return out; }
   function allowed(v) {
     var r = meRec(); if (!r) return true;
     if (r.mustChange && !viaMicrosoft()) return v === "profile";
