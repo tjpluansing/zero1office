@@ -65,7 +65,7 @@
     return out;
   }
   // A new person starts with the day-to-day pages (the old "Today" group; the menu was regrouped 2026-12-01).
-  function defaultPages() { var want = ["office", "meetings", "approvals", "content", "inbox", "todo", "propgen"], out = []; NAV.forEach(function (g) { g[1].forEach(function (it) { if (want.indexOf(it[0]) > -1) out.push(it[0]); }); }); return out; }
+  function defaultPages() { var want = ["office", "meetings", "approvals", "followups", "content", "inbox", "todo", "propgen"], out = []; NAV.forEach(function (g) { g[1].forEach(function (it) { if (want.indexOf(it[0]) > -1) out.push(it[0]); }); }); return out; }
   function allowed(v) {
     var r = meRec(); if (!r) return true;
     if (r.mustChange && !viaMicrosoft()) return v === "profile";

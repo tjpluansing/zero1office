@@ -7,7 +7,7 @@
   window.__z1NavGroups = true;
 
   var PLAN = [
-    ["Home", ["office", "meetings", "approvals", "content", "inbox", "todo", "clients", "reports"]],
+    ["Home", ["office", "meetings", "approvals", "followups", "content", "inbox", "todo", "clients", "reports"]],
     ["Clients & HMO", ["leads", "finder", "proposals", "propgen", "enrollments", "loa", "renewals", "partners", "companies"]],
     ["Money", ["billing", "spend"]],
     ["Marketing", ["campaigns", "outreach", "market"]],
@@ -25,6 +25,7 @@
     office: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
     meetings: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
     approvals: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    followups: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
     content: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
     inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
     todo: '<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/>',
