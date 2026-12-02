@@ -12295,7 +12295,7 @@ body.z1-locked .wrap{visibility:hidden}
   var P = [
     { id: "anthropic", n: "Claude", by: "Anthropic", def: "claude-sonnet-5-5", keyUrl: "https://console.anthropic.com/settings/keys", secret: "ANTHROPIC_API_KEY" },
     { id: "openai", n: "ChatGPT", by: "OpenAI", def: "gpt-5", keyUrl: "https://platform.openai.com/api-keys", secret: "OPENAI_API_KEY" },
-    { id: "gemini", n: "Gemini", by: "Google", def: "gemini-2.5-pro", keyUrl: "https://aistudio.google.com/apikey", secret: "GEMINI_API_KEY" },
+    { id: "gemini", n: "Gemini", by: "Google", def: "gemini-3.8-flash", keyUrl: "https://aistudio.google.com/apikey", secret: "GEMINI_API_KEY" },
   ];
   var SECRETS_URL = "https://supabase.com/dashboard/project/oebtcmkejanxobwxohee/functions/secrets";
   var A = { loaded: false, busy: false, err: "", st: null, cfg: { provider: "", models: {} }, pick: "", models: {}, test: {}, saving: false };
@@ -12361,7 +12361,8 @@ body.z1-locked .wrap{visibility:hidden}
         (A.st && A.st.provider ? '<span class="small muted" style="align-self:center">In use now: <b>' + esc(name(A.st.provider)) + "</b> (" + esc(A.st.model || "") + ")</span>" : "") + "</div>"
         : '<p class="small muted" style="margin-bottom:12px">Only a Super Admin can change the AI brain.' + (A.st && A.st.provider ? " In use now: <b>" + esc(name(A.st.provider)) + "</b>." : "") + "</p>") +
       '<div class="card pad stack"><h3>What the AI sees</h3><p class="small">Your messages to the AI employees (with the chat so far and text from files you give them in chat), and for Ask Kara only counts, page names and the team\'s names and roles. ' +
-      "Never give an AI employee client IDs, medical records or member lists. The Claude, ChatGPT and Gemini APIs don't train on what you send when you use a paid API key; use a paid key for Gemini, because Google's free tier may use it.</p>" +
+      "Never give an AI employee client IDs, medical records or member lists. The Claude, ChatGPT and paid Gemini APIs don't train on what you send. " +
+      "<b>Gemini's free tier</b> costs nothing but Google may use what it receives, so for Gemini the server blanks client details first: emails, phone numbers, ID and card numbers, names of clients and accounts saved in the app, and the text of files given in a chat. Only the question and insurer or knowledge-base info go out.</p>" +
       '<p class="small muted">Each answer costs a little on that AI\'s bill. App health shows this month\'s AI use.</p></div>';
   };
 
