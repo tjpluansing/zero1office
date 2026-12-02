@@ -34,6 +34,11 @@ Keep every password and key in Bitwarden. Never paste the `service_role` key int
    off), run `supabase-ai.sql` in the SQL Editor, and add at least one key under Edge Functions > Secrets:
    `OPENAI_API_KEY` (ChatGPT), `ANTHROPIC_API_KEY` (Claude) or `GEMINI_API_KEY` (Gemini). Then pick it in
    Settings > AI brain in the app.
+   **Free option: Gemini.** A key from https://aistudio.google.com/apikey on a project with no billing costs nothing
+   (Flash models, daily limits; when one model's limit runs out the next free one is tried). Because Google may use
+   free-tier input, z1-ai blanks client details before anything goes to Gemini (emails, phones, ID/card numbers,
+   saved client and account names, chat file contents). Add the secret `GEMINI_PAID` = `1` only if the key's project
+   has billing on; that turns the blanking off.
 6. **First password (only if not using Microsoft).** Authentication > Users > Add user >
    `paolo@ask-karla.com` with a password, "Auto confirm" on. After that, add everyone else from
    Settings > Users in the app.

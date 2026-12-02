@@ -12,6 +12,12 @@
 //   {op: "ask", input: string | [{role, content}], tier?: "quick"|"default"|"complex", provider?, model?}
 //                                                    -> {text, provider, model}
 //   provider/model in a request are honoured only for a Super Admin (the "Test" button in Settings > AI brain).
+// Gemini on Google's free tier (Paolo, 2026-12-02: "turn them on with Gemini's free tier, which costs nothing"): the
+// free tier may let Google use what is sent, so for Gemini this function blanks client details first (scrub below):
+// emails, phone numbers, long ID/card/policy numbers, names of people and accounts saved in the app, and the text of
+// files given in a chat. Only the question and knowledge-base / insurer info go out. Set the secret GEMINI_PAID=1 only
+// if the Gemini key is on a paid (billed) project, which turns the blanking off. If the free daily limit of one Gemini
+// model is used up, the next free model is tried.
 // Deploy: Supabase > Edge Functions > Deploy a new function > name "z1-ai" > paste this file. Then Edge Functions >
 // Secrets: add the key(s). Turn off "Verify JWT with legacy secret" as for z1-admin.
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
@@ -36,8 +42,11 @@ const SECRET: Record<Provider, string> = { anthropic: "ANTHROPIC_API_KEY", opena
 const DEFAULTS: Record<Provider, { default: string; quick: string }> = {
   anthropic: { default: "claude-sonnet-5-5", quick: "claude-haiku-5-5" },
   openai: { default: "gpt-5", quick: "gpt-5-mini" },
-  gemini: { default: "gemini-2.5-pro", quick: "gemini-2.5-flash" },
+  // Free-tier Gemini models (Dec 2026: Pro models are paid only; 2.5 models may be closed to new projects).
+  gemini: { default: "gemini-3.8-flash", quick: "gemini-3.5-flash-lite" },
 };
+// Tried in order after the chosen Gemini model when it is missing or its free limit is used up.
+const GEMINI_FALLBACK = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-2.5-flash"];
 const has = (p: Provider) => !!Deno.env.get(SECRET[p]);
 const isProvider = (p: unknown): p is Provider => p === "anthropic" || p === "openai" || p === "gemini";
 
@@ -80,12 +89,79 @@ async function ask(p: Provider, model: string, msgs: Msg[]): Promise<string> {
     headers: { "x-goog-api-key": k, "content-type": "application/json" },
     body: JSON.stringify({
       contents: msgs.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
-      generationConfig: { maxOutputTokens: 4096 },
+      generationConfig: { maxOutputTokens: 8192 },
     }),
   });
   const b = await r.json().catch(() => ({}));
   if (!r.ok) throw { status: r.status, message: b?.error?.message || "Gemini said no (" + r.status + ")." };
   return (b.candidates?.[0]?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? "").join("");
+}
+
+/* ---------- Gemini free tier: fallback across free models ---------- */
+async function askGemini(model: string, msgs: Msg[]): Promise<{ text: string; model: string }> {
+  const tries = [model, ...GEMINI_FALLBACK.filter((m) => m !== model)];
+  let last: { status?: number; message?: string } = {};
+  for (const m of tries) {
+    try { return { text: await ask("gemini", m, msgs), model: m }; } catch (e) {
+      last = e as { status?: number; message?: string };
+      const msg = String(last.message ?? "");
+      const moveOn = last.status === 404 || last.status === 429 ||
+        (last.status === 400 && /not (found|supported|available)|free tier|quota|limit/i.test(msg)) ||
+        (last.status === 403 && /free tier|quota|not available/i.test(msg));
+      if (!moveOn) throw last;
+    }
+  }
+  if (last.status === 429) last = { status: 429, message: "Gemini's free daily limit is used up. It resets at 3 PM Manila time; try again then." };
+  throw last;
+}
+
+/* ---------- privacy for Gemini's free tier: blank client details before sending ---------- */
+// Collections holding the team's own chats and settings: their names are agents and staff, not clients.
+const SKIP_PATH = /\/data\/(chats|threads|settings|hireCfg|liveCfg|liveNums|accesses|posts|todos|health|vinceBack|inboxes|companies|lists|events|meetings)\b/i;
+const NAME_KEY = /^(name|fullname|full_name|client|clientname|client_name|contact|contactname|first|firstname|last|lastname|member|membername|applicant|acct|account|accountname|person|insured|principal|dependent|patient|spouse|employee|holder|cname|company|companyname|employer|business|biz|org|who)$/i;
+const KEEP = /\b(ask karla|karla luansing|paolo luansing|maxicare|medicard|intellicare|ims health|khl|fwd|insurance commission|zero1office|zero1 project)\b/i;
+let namesCache: { at: number; list: string[] } | null = null;
+
+function collect(v: unknown, out: Set<string>, depth: number, keyName = "") {
+  if (depth > 6 || v == null) return;
+  if (typeof v === "string") {
+    const t = v.trim();
+    // full names and account names: two words or more, so single common words never get blanked everywhere
+    if (keyName && NAME_KEY.test(keyName) && t.length >= 5 && t.length <= 80 && /\p{L}{2,}\s+\p{L}{2,}/u.test(t) && !KEEP.test(t) && !/^https?:|@/.test(t)) out.add(t);
+    return;
+  }
+  if (Array.isArray(v)) { for (const x of v.slice(0, 5000)) collect(x, out, depth + 1, keyName); return; }
+  if (typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) collect(x, out, depth + 1, k);
+}
+// deno-lint-ignore no-explicit-any
+async function savedNames(db: any): Promise<string[]> {
+  if (namesCache && Date.now() - namesCache.at < 5 * 60 * 1000) return namesCache.list;
+  const out = new Set<string>();
+  const { data } = await db.from("app_docs").select("path,data").like("path", "ls/%");
+  for (const row of (data ?? []) as { path: string; data: { v?: unknown } }[]) {
+    if (SKIP_PATH.test(row.path)) continue;
+    collect(row.data?.v ?? row.data, out, 0);
+  }
+  const list = [...out].sort((a, b) => b.length - a.length).slice(0, 8000);
+  namesCache = { at: Date.now(), list };
+  return list;
+}
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export function scrub(text: string, names: string[]): string {
+  let t = text;
+  // file contents given in an AI-employee chat (chatai.js) stay home: only the file names go
+  t = t.replace(/\n\nFiles Paolo gave in this chat:\n[\s\S]*?(?=\n\n(?:Write your next reply|Choose the 1 to 3 people)|$)/,
+    "\n\n(Paolo gave files in this chat. Their contents were held back for privacy; ask him what you need from them.)");
+  t = t.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]");
+  t = t.replace(/(\+?63|\b0)\s*-?\(?9\d{2}\)?[\s-]*\d{3}[\s-]*\d{4}\b/g, "[phone]");
+  t = t.replace(/\(?\b0?2\)?[\s-]*8\d{3}[\s-]*\d{4}\b/g, "[phone]");
+  t = t.replace(/\b\d(?:[\s-]?\d){7,}\b/g, (m) => /^\d{4}-\d{2}-\d{2}$/.test(m) ? m : "[number]");
+  t = t.replace(/\b[A-Z]{1,4}-?\d{6,}\b/g, "[number]");
+  for (const n of names) {
+    if (t.length < n.length) continue;
+    t = t.replace(new RegExp("(?<![\\p{L}])" + esc(n).replace(/\s+/g, "\\s+") + "(?![\\p{L}])", "giu"), "[client]");
+  }
+  return t;
 }
 
 Deno.serve(async (req) => {
@@ -107,7 +183,8 @@ Deno.serve(async (req) => {
   const pick = (p: Provider, tier: string) => (cfg.models?.[p] ?? "").trim() || DEFAULTS[p][tier === "quick" ? "quick" : "default"];
 
   if (body.op === "status") {
-    return json({ providers: { anthropic: has("anthropic"), openai: has("openai"), gemini: has("gemini") }, provider, model: provider ? pick(provider, "default") : null });
+    const privacy = provider === "gemini" && !Deno.env.get("GEMINI_PAID") ? "client details are blanked before sending (Gemini free tier)" : null;
+    return json({ providers: { anthropic: has("anthropic"), openai: has("openai"), gemini: has("gemini") }, provider, model: provider ? pick(provider, "default") : null, privacy });
   }
   if (body.op !== "ask") return json({ error: "That isn't allowed." }, 400);
 
@@ -120,10 +197,18 @@ Deno.serve(async (req) => {
   }
   if (!provider) return json({ error: "No AI is connected yet. Add an API key in Supabase, then pick it in Settings > AI brain.", code: "unavailable" }, 503);
 
-  const msgs = messages(body.input);
+  let msgs = messages(body.input);
   if (typeof msgs === "string") return json({ error: msgs }, 400);
   const model = typeof body.model === "string" && body.model.trim() ? body.model.trim().slice(0, 80) : pick(provider, String(body.tier ?? "default"));
   try {
+    if (provider === "gemini") {
+      if (!Deno.env.get("GEMINI_PAID")) {
+        const names = await savedNames(asCaller).catch(() => [] as string[]);
+        msgs = msgs.map((m) => ({ role: m.role, content: scrub(m.content, names) }));
+      }
+      const g = await askGemini(model, msgs);
+      return json({ text: g.text, provider, model: g.model });
+    }
     const text = await ask(provider, model, msgs);
     return json({ text, provider, model });
   } catch (e) {
