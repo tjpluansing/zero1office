@@ -146,3 +146,17 @@ Paolo: "lets create a knowledge base for each company". `kb.js` (appended last, 
   no data, and empty Lives, Plan and Benefit columns are left out (`fit()` in clientstats.js).
 - `motion.js` (appended last): when a page opens, cards ease in, big numbers count up and bars grow. A number
   animates again only when it changes. Nothing moves when the system asks for reduced motion.
+
+## Follow-ups, the daily list of pending requirements (`followups.js`, after hiring.js)
+
+Paolo, 2026-12-02: "Follow-ups: a daily list of pending requirements, with drafted emails for Karla to approve".
+Home > Follow-ups (right after Approvals, badge = emails waiting for approval). Karla or the assistant adds what is
+pending (client or insurer, short description, email address, optional due date and reference). Each morning, when
+the app opens, Felix writes the follow-up email for every item due a chase today. A Super Admin approves each one
+(or "Approve all"); on app.ask-karla.com it becomes a draft in karla@ask-karla.com through `Z1Host.outlook.create`
+(z1-outlook, never sends), elsewhere it opens in the email app. After an approved email the next one is set
+`every` working days later (default 2). After `tries` emails (default 3), or `late` days past the due date
+(default 2), the item moves to "Needs Karla" and Felix stops: Keep chasing, Received or Waive (Super Admins).
+Rules: Chase rules button (Super Admins), saved in `S.data.fuCfg`. Rows: `S.data.followups`. ID, card, account and
+phone numbers are refused in the description and note. Felix's "needs you" rows in agentlive.js feed Kara's briefing.
+Test: `hosted/tests/followups_e2e.cjs`.

@@ -40,7 +40,7 @@ const { chromium } = require('playwright');
     };
   });
   ok(nav.heads.includes('Quick links'), 'Quick links heading shows');
-  ok(nav.buttons === 26 && nav.iconed === nav.buttons, 'every menu item has an icon: ' + nav.iconed + '/' + nav.buttons);
+  ok(nav.buttons === 27 && nav.iconed === nav.buttons, 'every menu item has an icon: ' + nav.iconed + '/' + nav.buttons);
   ok(nav.links.length === 3 && nav.links.every(l => l[2] === '_blank' && /^https:/.test(l[1])), 'Outlook, OneDrive, GoHighLevel open in a new tab: ' + JSON.stringify(nav.links));
   ok(nav.settingsFolded === 'false' && nav.filesHidden, 'Settings folded on first visit');
 
@@ -70,7 +70,7 @@ const { chromium } = require('playwright');
   await p.fill('#msearch', 'outreach'); await p.waitForTimeout(300);
   ok(await p.evaluate(() => !!document.querySelector('#nav [data-go="outreach"]')), 'search still finds a tab page (Outreach inboxes)');
   await p.fill('#msearch', ''); await p.waitForTimeout(300);
-  ok(await p.evaluate(() => !document.querySelector('#nav [data-go="outreach"]') && document.querySelectorAll('#nav button.nav').length === 26), 'clearing search puts the menu back to 26 items');
+  ok(await p.evaluate(() => !document.querySelector('#nav [data-go="outreach"]') && document.querySelectorAll('#nav button.nav').length === 27), 'clearing search puts the menu back to 27 items');
   ok(await p.evaluate(() => !!document.querySelector('#topbar [data-act="boardroom"], button') && [...document.querySelectorAll('button')].some(b => /Board room/.test(b.textContent))), 'Board room button still opens Meetings');
 
   // menu re-render keeps the groups (no duplicates, Quick links once)
