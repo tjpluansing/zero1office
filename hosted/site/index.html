@@ -13293,14 +13293,14 @@ body.z1-locked .wrap{visibility:hidden}
       drag.moved = true; setPos(el, x, y); placeCard();
     });
     face.addEventListener("pointerup", function () {
-      if (drag && drag.moved) { var r = face.getBoundingClientRect(); try { localStorage.setItem("ak-kara-pos2", JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch (err) { /* optional */ } face.__dragged = true; setTimeout(function () { face.__dragged = false; }, 0); }
+      if (drag && drag.moved) { var r = face.getBoundingClientRect(); try { localStorage.setItem("ak-kara-pos3", JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch (err) { /* optional */ } face.__dragged = true; setTimeout(function () { face.__dragged = false; }, 0); }
       drag = null; placeCard();
     });
     tk.el = el; return el;
   }
   // Where she was dragged to, kept on screen when the window is smaller (or a phone).
   function place(el) {
-    var pos = null; try { pos = JSON.parse(localStorage.getItem("ak-kara-pos2") || "null"); } catch (err) { /* optional */ }
+    var pos = null; try { pos = JSON.parse(localStorage.getItem("ak-kara-pos3") || "null"); } catch (err) { /* optional */ }
     if (!pos || !(pos.x >= 0) || !(pos.y >= 0)) { el.classList.add("flip"); ["left", "right", "top", "bottom"].forEach(function (k) { el.style[k] = ""; }); }
     else setPos(el, pos.x, pos.y);
     placeCard();
@@ -13315,8 +13315,9 @@ body.z1-locked .wrap{visibility:hidden}
     var f = el.querySelector(".z1k-tface").getBoundingClientRect(), cw = Math.min(340, innerWidth - 32), gap = 12;
     el.classList.add("carded");
     var right = f.left + f.width / 2 > innerWidth / 2;
-    if (innerWidth < 560) { card.style.left = "16px"; card.style.right = "16px"; card.style.top = "auto"; card.style.bottom = Math.max(16, innerHeight - f.top + gap) + "px"; return; }
-    card.style.top = "auto"; card.style.bottom = Math.max(8, innerHeight - f.bottom) + "px";
+    var up = f.top + f.height / 2 < innerHeight / 2;
+    if (innerWidth < 560) { card.style.left = "16px"; card.style.right = "16px"; if (up) { card.style.bottom = "auto"; card.style.top = (f.bottom + gap) + "px"; } else { card.style.top = "auto"; card.style.bottom = Math.max(16, innerHeight - f.top + gap) + "px"; } return; }
+    if (up) { card.style.bottom = "auto"; card.style.top = Math.max(8, f.top) + "px"; } else { card.style.top = "auto"; card.style.bottom = Math.max(8, innerHeight - f.bottom) + "px"; }
     if (right) { card.style.left = "auto"; card.style.right = Math.max(8, innerWidth - f.left + gap) + "px"; }
     else { card.style.right = "auto"; card.style.left = Math.min(innerWidth - cw - 8, f.right + gap) + "px"; }
   }
@@ -14840,4 +14841,4 @@ body.z1-locked .wrap{visibility:hidden}
   window.Z1NavGroups = { plan: PLAN, links: LINKS, tabs: TABS, regroup: regroup, tabBar: tabBar };
 })();
 </script>
-<style id="akbrand2">#nav .nav.on,.nav.on{background:#F07300!important;color:#fff!important;font-weight:600}#nav .nav.on svg{color:#fff!important}.btn.pri,button.pri{background:#F07300!important;border-color:#F07300!important;color:#fff!important}</style><style id="akbrand3">.z1k-btn{display:none!important}</style></body></html>
+<style id="akbrand2">#nav .nav.on,.nav.on{background:#F07300!important;color:#fff!important;font-weight:600}#nav .nav.on svg{color:#fff!important}.btn.pri,button.pri{background:#F07300!important;border-color:#F07300!important;color:#fff!important}</style><style id="akbrand3">.z1k-btn{display:none!important}</style><style id="akbrand4">.z1k-talk{top:calc(12px + env(safe-area-inset-top,0px))!important;bottom:auto!important;right:14px;align-items:flex-start}.z1k-talk .z1k-tcap{margin-bottom:0;margin-top:14px}#app .top{padding-right:104px}</style></body></html>

@@ -30,6 +30,17 @@ def tidy(s):
     if 'id="akbrand3"' not in s:
         late = '<style id="akbrand3">.z1k-btn{display:none!important}</style>'
         i = s.rfind("</body>"); s = s[:i] + late + s[i:]
+    # Paolo, 2026-12-03: the floating Kara sits in the upper right, where the Ask Kara button was.
+    # New position key so earlier dragged spots don't keep her at the bottom; her card opens below her face when she is up top.
+    s = s.replace('localStorage.getItem("ak-kara-pos2")', 'localStorage.getItem("ak-kara-pos3")')
+    s = s.replace('localStorage.setItem("ak-kara-pos2"', 'localStorage.setItem("ak-kara-pos3"')
+    s = s.replace('if (innerWidth < 560) { card.style.left = "16px"; card.style.right = "16px"; card.style.top = "auto"; card.style.bottom = Math.max(16, innerHeight - f.top + gap) + "px"; return; }\n    card.style.top = "auto"; card.style.bottom = Math.max(8, innerHeight - f.bottom) + "px";',
+                  'var up = f.top + f.height / 2 < innerHeight / 2;\n    if (innerWidth < 560) { card.style.left = "16px"; card.style.right = "16px"; if (up) { card.style.bottom = "auto"; card.style.top = (f.bottom + gap) + "px"; } else { card.style.top = "auto"; card.style.bottom = Math.max(16, innerHeight - f.top + gap) + "px"; } return; }\n    if (up) { card.style.bottom = "auto"; card.style.top = Math.max(8, f.top) + "px"; } else { card.style.top = "auto"; card.style.bottom = Math.max(8, innerHeight - f.bottom) + "px"; }')
+    if 'id="akbrand4"' not in s:
+        late = ('<style id="akbrand4">.z1k-talk{top:calc(12px + env(safe-area-inset-top,0px))!important;bottom:auto!important;right:14px;align-items:flex-start}'
+                '.z1k-talk .z1k-tcap{margin-bottom:0;margin-top:14px}'
+                '#app .top{padding-right:104px}</style>')
+        i = s.rfind("</body>"); s = s[:i] + late + s[i:]
     return s
 
 def swap(s):
