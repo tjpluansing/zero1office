@@ -18,6 +18,19 @@ PALETTE = {  # zero1office -> Ask Karla
     "#111A2C": "#1B1F38", "#172238": "#20254A", "#24324B": "#2E3460",
 }
 MARKER = 'id="akbrand"'
+WORD = ('<div class="word akword"><span class="ak-a">ask</span>'
+        '<span class="ak-k">Karla</span> <span class="ak-o">Office</span></div>')
+OLD_MENU = '<img class="akmark" src="' + MARK + '" alt="">' + WORD  # first version (Dec 3) also showed the AK mark
+
+def tidy(s):
+    """Paolo, 2026-12-03: no extra AK mark beside the company-profile logo; no Ask Kara button in the top bar,
+    the floating Kara opens Ask Kara instead (and always shows)."""
+    s = s.replace(OLD_MENU, WORD)
+    s = s.replace('var show = pref("float", true) && !K.open && signedIn();', 'var show = !K.open && signedIn();')
+    if 'id="akbrand3"' not in s:
+        late = '<style id="akbrand3">.z1k-btn{display:none!important}</style>'
+        i = s.rfind("</body>"); s = s[:i] + late + s[i:]
+    return s
 
 def swap(s):
     for a, b in PALETTE.items():
@@ -27,11 +40,11 @@ def swap(s):
 idx = os.path.join(site, "index.html")
 s = open(idx, encoding="utf-8").read()
 if MARKER in s:
-    print("Ask Karla look already applied"); sys.exit(0)
+    open(idx, "w", encoding="utf-8").write(tidy(s))
+    print("Ask Karla look already applied; tidy-ups checked"); sys.exit(0)
 s = swap(s)
 old = '<div class="mark">0<b>1</b></div><div class="word">zero<span>1</span>office</div>'
-new = ('<img class="akmark" src="' + MARK + '" alt=""><div class="word akword"><span class="ak-a">ask</span>'
-       '<span class="ak-k">Karla</span> <span class="ak-o">Office</span></div>')
+new = WORD
 n = s.count(old); s = s.replace(old, new)
 s = s.replace("<title>zero1office</title>", "<title>Ask Karla Office</title>", 1)
 css = ('<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&display=swap" rel="stylesheet">'
@@ -44,7 +57,7 @@ late = ('<style id="akbrand2">#nav .nav.on,.nav.on{background:#F07300!important;
         '#nav .nav.on svg{color:#fff!important}'
         '.btn.pri,button.pri{background:#F07300!important;border-color:#F07300!important;color:#fff!important}</style>')
 i = s.rfind("</body>"); s = s[:i] + late + s[i:]
-open(idx, "w", encoding="utf-8").write(s)
+open(idx, "w", encoding="utf-8").write(tidy(s))
 
 sh = os.path.join(site, "shim.js")
 t = open(sh, encoding="utf-8").read()
