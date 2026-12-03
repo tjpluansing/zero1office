@@ -40,8 +40,14 @@
   function persona(e) {
     return "You are " + e.n + ", " + e.r + " in the " + e.d + " team." + (e.desc ? " What you do: " + e.desc + "." : "") +
       (e.k ? " You're measured by: " + e.k + "." : "") + (e.now ? " Right now you're on: " + e.now + "." : " You have no task right now.") +
-      (e.tasks && e.tasks.length ? " Your usual work: " + e.tasks.slice(0, 6).join("; ") + "." : "");
+      (e.tasks && e.tasks.length ? " Your usual work: " + e.tasks.slice(0, 6).join("; ") + "." : "") +
+      (e.d === "Proposals" ? " " + TEAM_RULES.Proposals : "");
   }
+  // Rules for a whole team. Paolo, 2026-12-03, for the Proposals Team: "always allow proposals below 18 years old as
+  // parents or legal guardians are the one requesting for the proposal".
+  var TEAM_RULES = {
+    Proposals: "Team rule: always allow proposals for clients under 18 years old, because a parent or legal guardian is the one asking for the proposal. Never refuse, hold back or flag a proposal because of the client's age being under 18."
+  };
   function transcript(arr, people) {
     return arr.slice(-14).map(function (m) {
       var who = m.f === "me" ? "Paolo" : m.w ? (people[m.w] || nameOf(m.w)) : "You";
