@@ -8,7 +8,7 @@
 
   var PLAN = [
     ["Home", ["office", "meetings", "approvals", "followups", "content", "inbox", "todo", "clients", "reports"]],
-    ["Clients & HMO", ["leads", "finder", "proposals", "propgen", "enrollments", "loa", "renewals", "partners", "companies"]],
+    ["Clients & HMO", ["leads", "finder", "proposals", "propgen", "pgsetup", "enrollments", "loa", "renewals", "partners", "companies"]],
     ["Money", ["billing", "spend"]],
     ["Marketing", ["campaigns", "outreach", "market"]],
     ["Team", ["agents", "hr", "applicants", "workflows", "calendar", "licenses"]],
@@ -35,6 +35,7 @@
     finder: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
     proposals: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 12h6M9 16h6"/>',
     propgen: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17v4M17 19h4"/>',
+    pgsetup: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
     enrollments: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="12" r="2"/><path d="M14 10h4M14 14h4"/>',
     loa: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
     renewals: '<path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/>',
@@ -119,7 +120,7 @@
      The first id is the page that stays in the menu; the others become tabs at the top of it. They stay in NAV
      (so Users > page access, Ask Kara and the menu search still know them) and are only left out when the menu is drawn. */
   var TABS = [
-    ["approvals", "content"], ["proposals", "propgen"], ["hr", "applicants"], ["reports", "clients"],
+    ["approvals", "content"], ["proposals", "propgen", "pgsetup"], ["hr", "applicants"], ["reports", "clients"],
     ["campaigns", "outreach"], ["settings", "company"], ["accesses", "aibrain"], ["kb", "market"]
   ];
   // Left out of the menu: Meetings opens from the "Board room" button at the top; Referral partners until Karla has partners or sub-agents.

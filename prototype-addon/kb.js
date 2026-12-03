@@ -298,8 +298,10 @@
 
   /* ---------- accredited providers (Maxicare, Sep 2026 lists) ---------- */
   var PD = null, DD = null;
-  function loadPD() { return PD ? Promise.resolve(PD) : fetch("providers.json").then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) { PD = j; return j; }); }
-  function loadDD() { return DD ? Promise.resolve(DD) : fetch("doctors.json").then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) { DD = j; return j; }); }
+  // The Proposal generator's lists, with any changes from Proposal setup > Accredited providers (2026-12-03).
+  function viaPG(k) { return window.Z1PG && window.Z1PG.providers ? window.Z1PG.providers().then(function (x) { return x[k]; }) : null; }
+  function loadPD() { var v = viaPG("PD"); if (v) return v; return PD ? Promise.resolve(PD) : fetch("providers.json").then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) { PD = j; return j; }); }
+  function loadDD() { var v = viaPG("DD"); if (v) return v; return DD ? Promise.resolve(DD) : fetch("doctors.json").then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) { DD = j; return j; }); }
   var KIND = { H: "hospital", C: "clinic", D: "dental clinic", P: "Maxicare Primary Care Clinic" }, KINDS = { H: "hospitals", C: "clinics", D: "dental clinics", P: "Maxicare Primary Care Clinics (PCCs)" };
   var SPEC = [[/\b(ob|obgyn|ob gyn|gyne\w*|obstetric\w*|pregnan\w*)\b/, "OBSTETRICS"], [/\b(pedia\w*|child doctor|kids doctor)\b/, "PEDIATRICS"], [/\b(internist|internal medicine)\b/, "INTERNAL MEDICINE"],
     [/\b(eent|ent|ear|nose|throat|otolaryng\w*)\b/, "E.E.N.T.|OTOLARYNGOLOGY"], [/\b(eye|ophthalm\w*|optha\w*)\b/, "OPHTHALMOLOGY"], [/\b(derma\w*|skin)\b/, "DERMATOLOGY"], [/\b(psych\w*)\b/, "PSYCHIATRY"],

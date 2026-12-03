@@ -57,13 +57,13 @@ const { chromium } = require('playwright');
   // tabs: the 9 folded pages open as tabs on their main page
   const tabsOn = (v) => p.evaluate((v) => { go(v); return { tabs: [...document.querySelectorAll('#content > .z1tabs .z1tab')].map(t => t.getAttribute('data-go') + (t.classList.contains('on') ? '*' : '')), menuOn: [...document.querySelectorAll('#nav button.nav.on')].map(b => b.getAttribute('data-go')) }; }, v);
   for (const [host, child] of [['approvals', 'content'], ['proposals', 'propgen'], ['hr', 'applicants'], ['reports', 'clients'], ['campaigns', 'outreach'], ['settings', 'company'], ['accesses', 'aibrain'], ['kb', 'market']]) {
-    const a = await tabsOn(host), b = await tabsOn(child);
-    ok(a.tabs.join() === host + '*,' + child && b.tabs.join() === host + ',' + child + '*' && b.menuOn.join() === host, 'tabs ' + host + ' / ' + child + ': ' + JSON.stringify([a, b]));
+    const a = await tabsOn(host), b = await tabsOn(child), more = host === 'proposals' ? ',pgsetup' : '';
+    ok(a.tabs.join() === host + '*,' + child + more && b.tabs.join() === host + ',' + child + '*' + more && b.menuOn.join() === host, 'tabs ' + host + ' / ' + child + ': ' + JSON.stringify([a, b]));
   }
   await p.evaluate(() => go('approvals'));
   await p.click('#content .z1tab[data-go="content"]'); await p.waitForTimeout(200);
   ok(await p.evaluate(() => S.view === 'content' && /Content approvals/.test(document.getElementById('content').innerText)), 'clicking the Content approvals tab opens it');
-  const hidden = await p.evaluate(() => ['meetings', 'partners', 'content', 'propgen', 'applicants', 'clients', 'outreach', 'company', 'aibrain', 'market'].filter(id => document.querySelector('#nav [data-go="' + id + '"]')));
+  const hidden = await p.evaluate(() => ['meetings', 'partners', 'content', 'propgen', 'pgsetup', 'applicants', 'clients', 'outreach', 'company', 'aibrain', 'market'].filter(id => document.querySelector('#nav [data-go="' + id + '"]')));
   ok(hidden.length === 0, 'folded pages, Meetings and Referral partners are out of the menu: ' + hidden);
   await p.fill('#msearch', 'partner'); await p.waitForTimeout(300);
   ok(await p.evaluate(() => !document.querySelector('#nav [data-go="partners"]')), 'Referral partners stays hidden in search');
