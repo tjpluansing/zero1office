@@ -58,3 +58,6 @@ for dirpath, _, names in os.walk(files):
         os.makedirs(os.path.dirname(os.path.join(out, rel)), exist_ok=True)
         shutil.copy(p, os.path.join(out, rel))
 print(f"{deferred} of {count} scripts deferred; wrote {out}")
+# Ask Karla look (colours, logo, title) on top of every build
+import subprocess
+subprocess.run([sys.executable, os.path.join(here, "brand", "apply.py"), out], check=True)
