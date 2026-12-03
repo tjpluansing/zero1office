@@ -160,3 +160,24 @@ the app opens, Felix writes the follow-up email for every item due a chase today
 Rules: Chase rules button (Super Admins), saved in `S.data.fuCfg`. Rows: `S.data.followups`. ID, card, account and
 phone numbers are refused in the description and note. Felix's "needs you" rows in agentlive.js feed Kara's briefing.
 Test: `hosted/tests/followups_e2e.cjs`.
+
+## Proposal setup (`pgsetup.js`, right after propgen.js, 2026-12-03)
+
+Paolo: "a way to create, edit, delete in the proposal generator so I don't need to use claude to manage the proposal
+generator. Email template, attachments, forms etc." plus "Include the rates", "Rates are usually included in
+individual, family, SME and corporate plans (Postpaid)" and "manage list of accredited hospitals, doctors, dental
+clinics, physicians, primary care clinic". Clients & HMO > Proposals > **Proposal setup** tab (Super Admins edit, others view).
+
+- **Plans, forms, emails and files** (db doc `meta/pgcfg`, read by propgen.js; anything not set uses the built-in version):
+  companies and plan types (built-in ones are hidden, never erased, with Restore), form questions added to any form (or a
+  product's own questions instead of the general form), plan options, the email template (subject + body with
+  `{{Client name}}`, `{{Company}}`, `{{Plan option}}`, `{{Rates}}`, `{{Attachments}}`, `{{Signature}}` and each question's
+  label) per product or per plan option, the attachment list in order (Settings > Files, the app's own files, or uploaded
+  there into Files > Proposal files), Karla's signature, the MyMaxicare Individual/Family rate tables, plan names, limits,
+  rooms and quarterly %, and a rate table of its own for SME, Corporate or any plan type (goes where `{{Rates}}` is,
+  else above the signature). Saves read the latest doc first, so quick or parallel saves don't undo each other.
+- **Accredited providers** (db doc `meta/pgprov`): upload Maxicare's newer Excel lists (hospitals, clinics, dental clinics,
+  physicians; parsed in the browser with SheetJS 0.18.5 the same way as `data-src/build_providers.py`, stored as JSON
+  assets), and add, change or remove single hospitals, PCCs, clinics, dental clinics and doctors with Undo. Changes are laid
+  over whichever lists are in use. kb.js (Ask Kara) reads the same lists through `Z1PG.providers()`.
+- Tests: `hosted/tests/pgsetup_e2e.cjs`, `hosted/tests/pgproviders_e2e.cjs <xlsx folder> [local xlsx.full.min.js]`.
