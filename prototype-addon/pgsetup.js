@@ -27,7 +27,7 @@
   var TYPES = [["text", "Short text"], ["textarea", "Long text"], ["number", "Number"], ["date", "Date"], ["email", "Email"], ["tel", "Phone"], ["select", "Pick from a list"], ["location", "Location (region, province, city)"]];
   var TABS = [["form", "Form"], ["opts", "Plan options"], ["email", "Email template"], ["files", "Attachments"]];
 
-  var P = { sec: "plans", co: "", type: "", tab: "email", opt: "", d: null, dkey: "", dirty: false, newCo: "", newType: "", confirm: "", err: "", busy: false, sig: null, sigEdit: false, preview: false, add: "" };
+  var P = { sec: "plans", co: "", type: "", tab: "email", opt: "", d: null, dkey: "", dirty: false, newCo: "", newCoTypes: [], newCoMore: "", newType: "", confirm: "", err: "", busy: false, sig: null, sigEdit: false, preview: false, add: "" };
 
   /* ---------- reading the setup ---------- */
   function cfg() { return PG.cfg() || {}; }
@@ -77,17 +77,30 @@
   function setProd(next, opt, field, val) { var k = key(P.co, P.type, opt); if (!next.prod[k]) next.prod[k] = {}; next.prod[k][field] = val; }
 
   /* ---------- companies and plan types ---------- */
+  function willAdd() { var t = P.newCoTypes.concat(moreTypes()); return t.length ? "Will add: " + e(t.join(", ")) + "." : "Pick or type its products, or add them later under the company."; }
+  function moreTypes() { return String(P.newCoMore || "").split(/[,;\n]/).map(function (t) { return t.trim().replace(/\s+/g, " ").slice(0, 40); }).filter(Boolean); }
   function addCompany(name) {
     name = String(name || "").trim().replace(/\s+/g, " ").slice(0, 40); if (!name) { P.err = "Type the company name first."; return rer(); }
     var all = PG.all(), hit = all.filter(function (c) { return c[0].toLowerCase() === name.toLowerCase(); })[0];
-    if (hit && hidden().indexOf(hit[0]) < 0) { P.err = hit[0] + " is already in the list."; return rer(); }
+    if (hit && hidden().indexOf(hit[0]) < 0) { P.err = hit[0] + " is already in the list. Add products under it there."; return rer(); }
+    var types = [], co = hit ? hit[0] : name;
+    P.newCoTypes.concat(moreTypes()).forEach(function (t) { if (!types.some(function (x) { return x.toLowerCase() === t.toLowerCase(); })) types.push(t); });
+    var have = hit ? hit[1] : [];
     save(function (n) {
-      if (hit) n.hidden = n.hidden.filter(function (h) { return h !== hit[0]; });
-      else n.extra.push({ co: name, types: [] });
-    }, hit ? hit[0] + " is back" : name + " added. Now add its plan types.").then(function (ok) { if (ok) { P.newCo = ""; P.co = hit ? hit[0] : name; P.type = ""; rer(); } });
+      if (hit) n.hidden = n.hidden.filter(function (h) { return h !== co; });
+      var x = n.extra.filter(function (y) { return y.co === co; })[0]; if (!x) { x = { co: co, types: [] }; if (!hit || types.length) n.extra.push(x); }
+      types.forEach(function (t) {
+        var old = have.filter(function (h) { return h.toLowerCase() === t.toLowerCase(); })[0];
+        if (old) n.hidden = n.hidden.filter(function (h) { return h !== co + "|" + old; });
+        else if (!x.types.some(function (y) { return y.toLowerCase() === t.toLowerCase(); })) x.types.push(t);
+      });
+      if (hit && !x.types.length) n.extra = n.extra.filter(function (y) { return y !== x; });
+    }, (hit ? co + " is back" : co + " added") + (types.length ? " with " + types.join(", ") + "." : ". Now add its products.")).then(function (ok) {
+      if (ok) { P.newCo = ""; P.newCoTypes = []; P.newCoMore = ""; P.co = co; P.type = types[0] ? (have.filter(function (h) { return h.toLowerCase() === types[0].toLowerCase(); })[0] || types[0]) : ""; P.dkey = ""; rer(); }
+    });
   }
   function addType(co, name) {
-    name = String(name || "").trim().replace(/\s+/g, " ").slice(0, 40); if (!name) { P.err = "Type the plan type first."; return rer(); }
+    name = String(name || "").trim().replace(/\s+/g, " ").slice(0, 40); if (!name) { P.err = "Type the product name first."; return rer(); }
     var c = PG.all().filter(function (x) { return x[0] === co; })[0], hit = c && c[1].filter(function (t) { return t.toLowerCase() === name.toLowerCase(); })[0];
     if (hit && hidden().indexOf(co + "|" + hit) < 0) { P.err = co + " already has " + hit + "."; return rer(); }
     save(function (n) {
@@ -126,10 +139,10 @@
     return h;
   }
   function pickHint() {
-    return '<div class="card pad stack"><h3>Pick a plan type</h3><p class="muted" style="margin:0">Choose a company\'s plan type on the left to change its form, plan options, email template and attachments. Add a company or a plan type there too.</p></div>';
+    return '<div class="card pad stack"><h3>Pick a product</h3><p class="muted" style="margin:0">Choose a company\'s product (plan type) on the left to change its form, plan options, email template and attachments. Add a company with its products, or a product under a company, there too.</p></div>';
   }
   function listCard() {
-    var h = '<div class="card pad stack"><h3>Companies and plan types</h3>', hid = hidden();
+    var h = '<div class="card pad stack"><h3>Companies and products</h3>', hid = hidden();
     PG.all().forEach(function (c) {
       var co = c[0], off = hid.indexOf(co) > -1;
       if (off) return;
@@ -142,10 +155,18 @@
           (on ? (P.confirm === ck ? '<button class="btn sm" data-pgs="deltype" data-co="' + e(co) + '" data-v="' + e(t) + '"' + dis() + ">" + (builtinType(co, t) ? "Hide" : "Delete") + '?</button><button class="btn sm" data-pgs="noconfirm">No</button>'
             : '<button class="btn sm" data-pgs="ask" data-v="' + e(ck) + '" title="' + (builtinType(co, t) ? "Hide" : "Delete") + " " + e(t) + '" aria-label="' + (builtinType(co, t) ? "Hide" : "Delete") + " " + e(co + " " + t) + '"' + dis() + ">✕</button>") : "") + "</span>";
       }).join("") + "</div>";
-      if (P.co === co || !c[1].length) h += '<div style="display:flex;gap:6px;margin-top:8px"><input class="inp" style="flex:1" placeholder="New plan type for ' + e(co) + '" aria-label="New plan type for ' + e(co) + '" data-pgsn="type" data-co="' + e(co) + '" value="' + e(P.co === co ? P.newType : "") + '" maxlength="40"' + dis() + '><button class="btn sm" data-pgs="addtype" data-co="' + e(co) + '"' + dis() + ">+ Add</button></div>";
+      if (P.co === co || !c[1].length) h += '<div style="display:flex;gap:6px;margin-top:8px"><input class="inp" style="flex:1" placeholder="New product for ' + e(co) + '" aria-label="New product for ' + e(co) + '" data-pgsn="type" data-co="' + e(co) + '" value="' + e(P.co === co ? P.newType : "") + '" maxlength="40"' + dis() + '><button class="btn sm" data-pgs="addtype" data-co="' + e(co) + '"' + dis() + ">+ Add</button></div>";
       h += "</div>";
     });
-    h += '<div style="display:flex;gap:6px"><input class="inp" style="flex:1" placeholder="New company, e.g. FWD" aria-label="New company" data-pgsn="co" value="' + e(P.newCo) + '" maxlength="40"' + dis() + '><button class="btn sm pri" data-pgs="addco"' + dis() + ">+ Add company</button></div>";
+    // Add a company with its products in one go (Paolo, 2026-12-03: "In the Add company you should be able to add
+    // products under the company").
+    var common = ["Prepaid", "Individual", "Family", "SME", "Corporate"];
+    h += '<div class="z1-box stack" style="margin:0"><div class="z1-sect" style="margin:0">Add a company</div>' +
+      '<label class="fld">Company name<input class="inp" placeholder="e.g. FWD" data-pgsn="co" value="' + e(P.newCo) + '" maxlength="40"' + dis() + "></label>" +
+      '<div><div class="small" style="margin-bottom:4px">Products (plan types) under it</div><div class="chips" role="group" aria-label="Products to add">' + common.map(function (t) { return '<button class="chip" type="button" data-pgs="cotype" data-v="' + t + '" aria-pressed="' + (P.newCoTypes.indexOf(t) > -1) + '"' + dis() + ">" + t + "</button>"; }).join("") + "</div></div>" +
+      '<label class="fld">Other products, separated by commas<input class="inp" placeholder="e.g. Life Protect, Education Plan, Group Life" data-pgsn="cotypes" value="' + e(P.newCoMore) + '" maxlength="300"' + dis() + "></label>" +
+      '<p class="muted small" id="pgsCoWill" style="margin:0">' + willAdd() + "</p>" +
+      '<div class="actions" style="margin:0"><button class="btn sm pri" data-pgs="addco"' + dis() + ">+ Add company</button></div></div>";
     var hc = hid.filter(function (x) { return x; });
     if (hc.length) h += '<div><div class="z1-sect">Hidden from the generator</div><div class="chips">' + hc.map(function (x) { return '<button class="chip" data-pgs="restore" data-v="' + e(x) + '" title="Show it in the generator again"' + dis() + ">↺ " + e(x.replace("|", " ")) + "</button>"; }).join("") + "</div></div>";
     if (P.err && !(P.co && P.type)) h += '<p class="err" role="alert">' + e(P.err) + "</p>";
@@ -178,7 +199,7 @@
       h += '<div class="z1-box" style="margin:0;display:grid;grid-template-columns:minmax(140px,2fr) minmax(120px,1.3fr) auto auto;gap:8px;align-items:end">' +
         '<label class="fld">Question<input class="inp" data-pgsi="flabel" data-i="' + i + '" value="' + e(f.label) + '" maxlength="80" placeholder="e.g. Company name"' + dis() + "></label>" +
         '<label class="fld">Answer type<select class="inp" data-pgsi="ftype" data-i="' + i + '"' + dis() + ">" + TYPES.map(function (t) { return '<option value="' + t[0] + '"' + (f.type === t[0] ? " selected" : "") + ">" + t[1] + "</option>"; }).join("") + "</select></label>" +
-        '<label class="z1-check" style="padding-bottom:8px"><input type="checkbox" data-pgsi="freq" data-i="' + i + '"' + (f.req ? " checked" : "") + dis() + "> Required</label>" +
+        (f.type === "location" ? '<span class="muted small" style="padding-bottom:8px">Always optional</span>' : '<label class="z1-check" style="padding-bottom:8px"><input type="checkbox" data-pgsi="freq" data-i="' + i + '"' + (f.req ? " checked" : "") + dis() + "> Required</label>") +
         '<span class="actions" style="margin:0;padding-bottom:4px"><button class="btn sm" data-pgs="fup" data-v="' + i + '" aria-label="Move up"' + (i ? dis() : " disabled") + '>↑</button><button class="btn sm" data-pgs="fdown" data-v="' + i + '" aria-label="Move down"' + (i < d.fields.length - 1 ? dis() : " disabled") + '>↓</button><button class="btn sm" data-pgs="fdel" data-v="' + i + '" aria-label="Remove ' + e(f.label || "question") + '"' + dis() + ">✕</button></span>" +
         (f.type === "select" ? '<label class="fld" style="grid-column:1/-1">Choices, separated by commas<input class="inp" data-pgsi="fopts" data-i="' + i + '" value="' + e((f.opts || []).join(", ")) + '" maxlength="600" placeholder="e.g. Annual, Semi-annual, Quarterly"' + dis() + "></label>" : "") + "</div>";
     });
@@ -246,12 +267,30 @@
     (prod(P.co, P.type).form || []).forEach(function (f) { if (f && f.label && f.type !== "location" && L.indexOf(f.label) < 0) L.push(f.label); });
     return L.concat(["Rates", "Attachments", "Signature"]);
   }
+  // Formatting toolbar for the email body and the signature (Paolo, 2026-12-03: "Add text formating like bold, italic,
+  // underline font, font size etc in the proposal setup"). Fonts are ones Outlook and phones show the same way.
+  var FONTS = ["Arial", "Calibri", "Cambria", "Georgia", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana", "Courier New"];
+  var SIZES = [10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32];
+  function toolbar(id) {
+    var tgt = ' data-target="' + id + '"', d = dis();
+    var btn = function (cmd, label, title, extra) { return '<button class="btn sm" type="button" data-pgscmd="' + cmd + '"' + tgt + ' title="' + title + '" aria-label="' + title + '"' + (extra || "") + d + ">" + label + "</button>"; };
+    var grp = function (x) { return '<span style="display:inline-flex;gap:4px;flex-wrap:wrap;align-items:center">' + x + "</span>"; };
+    return '<div class="actions pgs-tb" role="toolbar" aria-label="Text formatting" style="gap:8px;align-items:center;flex-wrap:wrap">' +
+      grp('<select class="inp" style="width:auto;min-width:120px;padding:4px 6px" data-pgsfmt="font"' + tgt + ' aria-label="Font"' + d + '><option value="">Font</option>' + FONTS.map(function (f) { return '<option value="' + f + '" style="font-family:' + f + '">' + f + "</option>"; }).join("") + "</select>" +
+        '<select class="inp" style="width:auto;padding:4px 6px" data-pgsfmt="size"' + tgt + ' aria-label="Font size"' + d + '><option value="">Size</option>' + SIZES.map(function (z) { return '<option value="' + z + '">' + z + "</option>"; }).join("") + "</select>") +
+      grp(btn("bold", "<b>B</b>", "Bold (Ctrl+B)") + btn("italic", "<i>I</i>", "Italic (Ctrl+I)") + btn("underline", "<u>U</u>", "Underline (Ctrl+U)") + btn("strikeThrough", "<s>S</s>", "Strikethrough")) +
+      grp('<label class="btn sm" title="Text color" style="cursor:pointer;gap:4px"><span aria-hidden="true" style="font-weight:700;border-bottom:3px solid currentColor;line-height:1">A</span><input type="color" value="#C0392B" data-pgsfmt="color"' + tgt + ' aria-label="Text color" style="width:22px;height:18px;border:0;padding:0;background:none"' + d + "></label>" +
+        '<label class="btn sm" title="Highlight" style="cursor:pointer;gap:4px"><span aria-hidden="true" style="background:#FFF59D;padding:0 3px">ab</span><input type="color" value="#FFF59D" data-pgsfmt="hilite"' + tgt + ' aria-label="Highlight color" style="width:22px;height:18px;border:0;padding:0;background:none"' + d + "></label>") +
+      grp(btn("justifyLeft", "Left", "Align left") + btn("justifyCenter", "Center", "Center") + btn("justifyRight", "Right", "Align right")) +
+      grp(btn("insertUnorderedList", "• List", "Bullet list") + btn("insertOrderedList", "1. List", "Numbered list") + btn("heading", "H", "Heading")) +
+      grp(btn("link", "Link", "Make the selected text a link") + btn("unlink", "Unlink", "Remove a link") + btn("removeFormat", "Clear", "Clear formatting")) +
+      grp(btn("undo", "↶", "Undo (Ctrl+Z)") + btn("redo", "↷", "Redo (Ctrl+Y)")) + "</div>";
+  }
   function emailTab() {
     var d = P.d, src = d.from === "custom" ? "Your saved template." : d.from === "product" ? "Using the template saved for every option. Save here to give this option its own." : "Karla's built-in template. Save to make it yours.";
-    var tb = [["bold", "<b>B</b>", "Bold"], ["italic", "<i>I</i>", "Italic"], ["underline", "<u>U</u>", "Underline"], ["insertUnorderedList", "• List", "Bullet list"], ["link", "Link", "Make the selected text a link"], ["unlink", "Unlink", "Remove a link"]];
     var h = '<p class="muted small" style="margin:0">' + e(src) + " Words in {{double braces}} are filled in for each client. Keep {{Signature}} where Karla's signature goes.</p>";
     h += '<label class="fld">Subject<input class="inp" data-pgsi="subject" value="' + e(d.subject) + '" maxlength="200"' + dis() + "></label>";
-    h += '<div class="actions" role="toolbar" aria-label="Formatting">' + tb.map(function (b) { return '<button class="btn sm" type="button" data-pgscmd="' + b[0] + '" title="' + b[2] + '" aria-label="' + b[2] + '"' + dis() + ">" + b[1] + "</button>"; }).join("") + "</div>";
+    h += '<div class="small muted" style="margin:0">Select text, then pick the formatting.</div>' + toolbar("pgsBody");
     h += '<div class="z1-box" style="background:var(--surface);margin:0"><div id="pgsBody" contenteditable="' + (canEdit() ? "true" : "false") + '" role="textbox" aria-multiline="true" aria-label="Email body" style="outline:none;min-height:260px">' + d.body + "</div></div>";
     h += '<div><div class="z1-sect">Insert at the cursor</div><div class="chips">' + holders().map(function (x) { return '<button class="chip" type="button" data-pgshold="' + e(x) + '"' + dis() + ">{{" + e(x) + "}}</button>"; }).join("") + "</div></div>";
     h += '<div class="actions"><button class="btn pri" data-pgs="savetpl"' + dis() + ">Save the template</button>" +
@@ -318,7 +357,7 @@
     var h = '<div class="card pad stack"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline"><h3>Karla\'s signature</h3><span class="muted small">' + (c.signature ? "Changed in the app" : "Built in") + "</span></div>";
     h += '<p class="muted small" style="margin:0">Used wherever a template has {{Signature}}, and in every built-in template. Keep the line "Please consider the environment…": Karla\'s signature image goes just above it.</p>';
     if (!P.sigEdit) return h + '<div class="z1-box pg-mail" style="background:var(--surface);margin:0">' + cur + '</div><div class="actions"><button class="btn" data-pgs="sigedit"' + dis() + ">Edit the signature</button>" + (c.signature ? '<button class="btn" data-pgs="sigreset"' + dis() + ">Go back to the built-in signature</button>" : "") + "</div></div>";
-    return h + '<div class="actions" role="toolbar" aria-label="Signature formatting">' + [["bold", "<b>B</b>", "Bold"], ["italic", "<i>I</i>", "Italic"], ["link", "Link", "Make the selected text a link"]].map(function (b) { return '<button class="btn sm" type="button" data-pgscmd="' + b[0] + '" data-target="pgsSig" title="' + b[2] + '" aria-label="' + b[2] + '">' + b[1] + "</button>"; }).join("") + "</div>" +
+    return h + toolbar("pgsSig") +
       '<div class="z1-box" style="background:var(--surface);margin:0"><div id="pgsSig" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Signature" style="outline:none;min-height:120px">' + (P.sig != null ? P.sig : cur) + "</div></div>" +
       '<div class="actions"><button class="btn pri" data-pgs="sigsave"' + dis() + '>Save the signature</button><button class="btn" data-pgs="sigcancel">Cancel</button></div></div>';
   }
@@ -536,14 +575,48 @@
   var app = document.getElementById("app");
   app.addEventListener("mousedown", function (ev) { if (ev.target.closest && ev.target.closest("[data-pgscmd],[data-pgshold]")) ev.preventDefault(); }, true);
   var lastRange = null;
+  function keepSel() { // the toolbar's lists and color boxes take the focus: remember the editor's selection first
+    var s = window.getSelection && window.getSelection(); if (!s || !s.rangeCount) return;
+    var n = s.anchorNode, box = n && (n.nodeType === 1 ? n : n.parentElement); if (box && box.closest && box.closest("#pgsBody,#pgsSig")) lastRange = s.getRangeAt(0).cloneRange();
+  }
+  ["pointerdown", "mousedown", "focusin", "keydown"].forEach(function (k) { app.addEventListener(k, function (ev) { if (ev.target.closest && ev.target.closest(".pgs-tb")) keepSel(); }, true); });
   document.addEventListener("selectionchange", function () {
     var s = window.getSelection && window.getSelection(); if (!s || !s.rangeCount) return;
-    var n = s.anchorNode, box = n && (n.nodeType === 1 ? n : n.parentElement); if (box && box.closest && box.closest("#pgsBody")) lastRange = s.getRangeAt(0).cloneRange();
+    var n = s.anchorNode, box = n && (n.nodeType === 1 ? n : n.parentElement); if (box && box.closest && box.closest("#pgsBody,#pgsSig")) lastRange = s.getRangeAt(0).cloneRange();
   });
   function inBody(id) {
-    var ed = document.getElementById(id || "pgsBody"); if (!ed) return null; ed.focus();
-    if (id !== "pgsSig" && lastRange && ed.contains(lastRange.startContainer)) { var s = window.getSelection(); s.removeAllRanges(); s.addRange(lastRange); }
+    var ed = document.getElementById(id || "pgsBody"); if (!ed) return null;
+    var s = window.getSelection(), here = s && s.rangeCount && ed.contains(s.getRangeAt(0).commonAncestorContainer);
+    ed.focus(); // a toolbar list or color box took the focus: put the editor's last selection back
+    if (!here && lastRange && ed.contains(lastRange.startContainer)) { s.removeAllRanges(); s.addRange(lastRange); }
     return ed;
+  }
+  function edited(ed) { if (ed.id === "pgsSig") P.sig = ed.innerHTML; else { P.d.body = ed.innerHTML; markDirty(); } }
+  // Font, size and colors go on a styled <span> (sizes in px, so Outlook shows them as picked). PG.clean keeps only
+  // safe styles when it's saved.
+  function fmt(kind, val, id) {
+    var ed = inBody(id); if (!ed || !val) return;
+    var sel = window.getSelection(); if (!sel.rangeCount || sel.isCollapsed) { say("Select some text first."); return; }
+    var prop = { font: "fontFamily", size: "fontSize", color: "color", hilite: "backgroundColor" }[kind]; if (!prop) return;
+    var r = sel.getRangeAt(0); if (!ed.contains(r.commonAncestorContainer)) return;
+    // Each piece of selected text gets its own styled <span>, so paragraphs, lists, bold, underline and links around it
+    // stay as they are (the browser's own font commands can undo nearby formatting).
+    var texts = [], w = document.createTreeWalker(r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentNode : r.commonAncestorContainer, NodeFilter.SHOW_TEXT), t;
+    while ((t = w.nextNode())) if (r.intersectsNode(t) && t.data.length) texts.push(t);
+    var first = null, last = null;
+    texts.forEach(function (n) {
+      var a = n === r.startContainer ? r.startOffset : 0, b = n === r.endContainer ? r.endOffset : n.data.length;
+      if (b <= a) return;
+      if (b < n.data.length) n.splitText(b);
+      if (a > 0) n = n.splitText(a);
+      if (!n.data.trim() && !(n.parentNode && /^(SPAN|B|I|U|S|A|STRONG|EM)$/.test(n.parentNode.tagName))) return; // spaces between paragraphs
+      var sp = document.createElement("span"); sp.style[prop] = kind === "size" ? val + "px" : val;
+      n.parentNode.insertBefore(sp, n); sp.appendChild(n);
+      first = first || sp; last = sp;
+    });
+    if (first) { var nr = document.createRange(); nr.setStartBefore(first); nr.setEndAfter(last); sel.removeAllRanges(); sel.addRange(nr); }
+    lastRange = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : lastRange;
+    edited(ed);
   }
   app.addEventListener("click", function (ev) {
     if (S.view !== "pgsetup") return;
@@ -554,9 +627,11 @@
       try {
         if (ph) document.execCommand("insertText", false, "{{" + ph.getAttribute("data-pgshold") + "}}");
         else if (cm.getAttribute("data-pgscmd") === "link") { var u = (window.prompt ? window.prompt("Link address (https:// or mailto:)", "https://") : "") || ""; if (/^(https:\/\/|mailto:|tel:)/i.test(u.trim())) document.execCommand("createLink", false, u.trim()); else if (u) say("Links must start with https://, mailto: or tel:"); }
+        else if (cm.getAttribute("data-pgscmd") === "heading") { var blk = document.queryCommandValue("formatBlock"); document.execCommand("formatBlock", false, /^h3$/i.test(blk) ? "<p>" : "<h3>"); }
+        else if (cm.getAttribute("data-pgscmd") === "removeFormat") { document.execCommand("removeFormat", false, null); }
         else document.execCommand(cm.getAttribute("data-pgscmd"), false, null);
       } catch (err) { /* older browsers */ }
-      if (tgt === "pgsSig") P.sig = ed.innerHTML; else { P.d.body = ed.innerHTML; markDirty(); }
+      edited(ed);
       return;
     }
     var tv = ev.target.closest && ev.target.closest("[data-pgv]");
@@ -571,6 +646,7 @@
     else if (a === "ask") P.confirm = v;
     else if (a === "noconfirm") P.confirm = "";
     else if (a === "addco") return addCompany(P.newCo);
+    else if (a === "cotype") { P.newCoTypes = P.newCoTypes.indexOf(v) > -1 ? P.newCoTypes.filter(function (x) { return x !== v; }) : P.newCoTypes.concat([v]); return rer(); }
     else if (a === "addtype") return addType(co, P.newType);
     else if (a === "delco") return delCompany(v);
     else if (a === "deltype") return delType(co, v);
@@ -669,7 +745,7 @@
     if (t.id === "pgsSig") { P.sig = t.innerHTML; return; }
     var vi = t.getAttribute("data-pgvi"); if (vi === "q") { V.q = t.value; clearTimeout(V.qt); V.qt = setTimeout(function () { var el = document.activeElement, pos = el && el.selectionStart; rer(); var b = document.querySelector('[data-pgvi="q"]'); if (b) { b.focus(); try { b.setSelectionRange(pos, pos); } catch (err) { /* ok */ } } }, 350); return; } if (vi === "asOf") { V.asOf = t.value; return; }
     var ve = t.getAttribute("data-pgve"); if (ve && V.edit) { V.edit[ve] = t.value; return; }
-    var n = t.getAttribute("data-pgsn"); if (n === "co") { P.newCo = t.value; return; } if (n === "type") { P.newType = t.value; return; }
+    var n = t.getAttribute("data-pgsn"); if (n === "co") { P.newCo = t.value; return; } if (n === "type") { P.newType = t.value; return; } if (n === "cotypes") { P.newCoMore = t.value; var w = document.getElementById("pgsCoWill"); if (w) w.innerHTML = willAdd(); return; }
     var a = t.getAttribute("data-pgsi"); if (!a || !P.d) return;
     var i = +t.getAttribute("data-i"), d = P.d;
     if (a === "flabel") d.fields[i].label = t.value;
@@ -694,6 +770,8 @@
   app.addEventListener("change", function (ev) {
     if (S.view !== "pgsetup") return;
     var t = ev.target; if (!t || !t.getAttribute) return;
+    var fk = t.getAttribute("data-pgsfmt");
+    if (fk) { if (canEdit()) fmt(fk, t.value, t.getAttribute("data-target")); if (t.tagName === "SELECT") t.value = ""; return; }
     var sl = t.getAttribute("data-pgs-sel");
     if (sl === "opt") { P.opt = t.value; P.dkey = ""; return rer(); }
     if (sl === "add") { P.add = t.value; return; }
@@ -714,7 +792,7 @@
     if (S.view !== "pgsetup" || ev.key !== "Enter") return;
     if (ev.target && ev.target.getAttribute && ev.target.getAttribute("data-pgvi") === "q") { ev.preventDefault(); return rer(); }
     var n = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-pgsn"); if (!n) return;
-    ev.preventDefault(); if (n === "co") addCompany(P.newCo); else addType(ev.target.getAttribute("data-co"), P.newType);
+    ev.preventDefault(); if (n === "co" || n === "cotypes") addCompany(P.newCo); else addType(ev.target.getAttribute("data-co"), P.newType);
   }, true);
   function uploadNew(input) {
     var f = input.files && input.files[0]; input.value = ""; if (!f) return;
