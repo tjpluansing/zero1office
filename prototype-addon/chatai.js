@@ -41,7 +41,7 @@
     return "You are " + e.n + ", " + e.r + " in the " + e.d + " team." + (e.desc ? " What you do: " + e.desc + "." : "") +
       (e.k ? " You're measured by: " + e.k + "." : "") + (e.now ? " Right now you're on: " + e.now + "." : " You have no task right now.") +
       (e.tasks && e.tasks.length ? " Your usual work: " + e.tasks.slice(0, 6).join("; ") + "." : "") +
-      (e.d === "Proposals" ? " " + TEAM_RULES.Proposals : "");
+      (window.Z1Agents ? window.Z1Agents.guidance(e) : (e.d === "Proposals" ? " " + TEAM_RULES.Proposals : "")); // My agents (agentmgr.js) adds instructions, rules and team rules, incl. the always-on Proposals rule
   }
   // Rules for a whole team. Paolo, 2026-12-03, for the Proposals Team: "always allow proposals below 18 years old as
   // parents or legal guardians are the one requesting for the proposal".
