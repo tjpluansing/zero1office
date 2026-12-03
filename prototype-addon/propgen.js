@@ -495,7 +495,8 @@
       c.plans = PLANS; c.modes = [0, 1, 2]; c.riders = RIDERS;
       var pa = ageYears(f.age, k === "mxi" ? "the client's" : "the principal's");
       c.people = [{ name: c.name, rel: "Principal", age: pa }];
-      if (pa.y < 18) G.warn.push("The " + (k === "mxi" ? "client" : "principal") + " is under 18, so the application needs an appointed guardian.");
+      // Paolo, 2026-12-03: always allow clients under 18; a parent or legal guardian is the one asking for the proposal.
+      // This is a rule for the whole Proposals Team: runChecks below is run by whichever writer agentFor() picks.
       if (pa.y === 0) G.warn.push("Babies must be at least 15 days old to enroll.");
       if (k === "mxf") {
         if (!G.members.length) throw new Error("Add at least one family member. For one person, use the Individual form.");
@@ -1095,7 +1096,7 @@
         add(tOk ? "ok" : "fail", tOk ? "Family totals add up (" + o.calc.length + " members)." : "Family totals don't add up.");
       }
       add(o.calc.every(function (m) { return m.y >= 0 && m.y <= 60; }) ? "ok" : "fail", "Everyone is within the 15 days to 60 years age limit.");
-      if (o.calc.some(function (m) { return m.y < 18; }) && c.people[0].age.y < 18) add("warn", "The principal is a minor, so the application needs an appointed guardian.");
+      if (c.people[0].age.y < 18) add("ok", "The " + (o.fam ? "principal" : "client") + " is under 18. That's fine: a parent or legal guardian asked for this proposal.");
       add(/subject for approval/i.test(o.proposal) ? "ok" : "fail", "Quarterly fees are marked subject for approval.");
     } else {
       add("warn", "This product doesn't have its own form or rates yet, so the email is a first reply and Karla follows up with rates.");

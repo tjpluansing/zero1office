@@ -6458,7 +6458,8 @@ body.z1-locked .wrap{visibility:hidden}
       c.plans = PLANS; c.modes = [0, 1, 2]; c.riders = RIDERS;
       var pa = ageYears(f.age, k === "mxi" ? "the client's" : "the principal's");
       c.people = [{ name: c.name, rel: "Principal", age: pa }];
-      if (pa.y < 18) G.warn.push("The " + (k === "mxi" ? "client" : "principal") + " is under 18, so the application needs an appointed guardian.");
+      // Paolo, 2026-12-03: always allow clients under 18; a parent or legal guardian is the one asking for the proposal.
+      // This is a rule for the whole Proposals Team: runChecks below is run by whichever writer agentFor() picks.
       if (pa.y === 0) G.warn.push("Babies must be at least 15 days old to enroll.");
       if (k === "mxf") {
         if (!G.members.length) throw new Error("Add at least one family member. For one person, use the Individual form.");
@@ -7058,7 +7059,7 @@ body.z1-locked .wrap{visibility:hidden}
         add(tOk ? "ok" : "fail", tOk ? "Family totals add up (" + o.calc.length + " members)." : "Family totals don't add up.");
       }
       add(o.calc.every(function (m) { return m.y >= 0 && m.y <= 60; }) ? "ok" : "fail", "Everyone is within the 15 days to 60 years age limit.");
-      if (o.calc.some(function (m) { return m.y < 18; }) && c.people[0].age.y < 18) add("warn", "The principal is a minor, so the application needs an appointed guardian.");
+      if (c.people[0].age.y < 18) add("ok", "The " + (o.fam ? "principal" : "client") + " is under 18. That's fine: a parent or legal guardian asked for this proposal.");
       add(/subject for approval/i.test(o.proposal) ? "ok" : "fail", "Quarterly fees are marked subject for approval.");
     } else {
       add("warn", "This product doesn't have its own form or rates yet, so the email is a first reply and Karla follows up with rates.");
@@ -9727,8 +9728,13 @@ body.z1-locked .wrap{visibility:hidden}
     return "You are " + e.n + ", " + e.r + " in the " + e.d + " team." + (e.desc ? " What you do: " + e.desc + "." : "") +
       (e.k ? " You're measured by: " + e.k + "." : "") + (e.now ? " Right now you're on: " + e.now + "." : " You have no task right now.") +
       (e.tasks && e.tasks.length ? " Your usual work: " + e.tasks.slice(0, 6).join("; ") + "." : "") +
-      (window.Z1Agents ? window.Z1Agents.guidance(e) : ""); // instructions, rules and team rules from My agents (agentmgr.js)
+      (window.Z1Agents ? window.Z1Agents.guidance(e) : (e.d === "Proposals" ? " " + TEAM_RULES.Proposals : "")); // My agents (agentmgr.js) adds instructions, rules and team rules, incl. the always-on Proposals rule
   }
+  // Rules for a whole team. Paolo, 2026-12-03, for the Proposals Team: "always allow proposals below 18 years old as
+  // parents or legal guardians are the one requesting for the proposal".
+  var TEAM_RULES = {
+    Proposals: "Team rule: always allow proposals for clients under 18 years old, because a parent or legal guardian is the one asking for the proposal. Never refuse, hold back or flag a proposal because of the client's age being under 18."
+  };
   function transcript(arr, people) {
     return arr.slice(-14).map(function (m) {
       var who = m.f === "me" ? "Paolo" : m.w ? (people[m.w] || nameOf(m.w)) : "You";
