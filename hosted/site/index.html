@@ -7878,7 +7878,7 @@ body.z1-locked .wrap{visibility:hidden}
   var TYPES = [["text", "Short text"], ["textarea", "Long text"], ["number", "Number"], ["date", "Date"], ["email", "Email"], ["tel", "Phone"], ["select", "Pick from a list"], ["location", "Location (region, province, city)"]];
   var TABS = [["form", "Form"], ["opts", "Plan options"], ["email", "Email template"], ["files", "Attachments"]];
 
-  var P = { sec: "plans", co: "", type: "", tab: "email", opt: "", d: null, dkey: "", dirty: false, newCo: "", newCoTypes: [], newCoMore: "", newType: "", confirm: "", err: "", busy: false, sig: null, sigEdit: false, preview: false, add: "" };
+  var P = { sec: "plans", co: "", type: "", tab: "email", opt: "", d: null, dkey: "", dirty: false, newCo: "", newCoTypes: [], newCoMore: "", newType: "", newTypeCo: "", ren: null, confirm: "", err: "", busy: false, sig: null, sigEdit: false, preview: false, add: "" };
 
   /* ---------- reading the setup ---------- */
   function cfg() { return PG.cfg() || {}; }
@@ -7967,6 +7967,34 @@ body.z1-locked .wrap{visibility:hidden}
       Object.keys(n.prod).forEach(function (k) { if (k.indexOf(co + "|") === 0) delete n.prod[k]; });
     }, builtinCo(co) ? co + " is hidden from the generator. Restore it any time below." : co + " deleted").then(function () { P.confirm = ""; if (P.co === co) { P.co = ""; P.type = ""; } rer(); });
   }
+  function renameRow(kind, co, t, label) {
+    return '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input class="inp" style="flex:1;min-width:160px" data-pgsn="ren" aria-label="' + label + '" value="' + e(P.ren.v) + '" maxlength="40"' + dis() + '>' +
+      '<button class="btn sm pri" data-pgs="rensave"' + dis() + ">Save</button><button class=\"btn sm\" data-pgs=\"rencancel\">Cancel</button></div>";
+  }
+  // Rename an added company or product. Its form, plan options, email template, files and rate table move with it.
+  function rename() {
+    var r = P.ren; if (!r) return;
+    var nv = String(r.v || "").trim().replace(/\s+/g, " ").slice(0, 40), isCo = r.k.indexOf("co:") === 0;
+    var co = isCo ? r.k.slice(3) : r.k.slice(3).split("|")[0], t = isCo ? "" : r.k.slice(3 + co.length + 1);
+    if (!nv) { P.err = "Type the new name first."; return rer(); }
+    if (nv === (isCo ? co : t)) { P.ren = null; return rer(); }
+    var all = PG.all();
+    if (isCo ? all.some(function (c) { return c[0].toLowerCase() === nv.toLowerCase() && c[0] !== co; }) : all.some(function (c) { return c[0] === co && c[1].some(function (x) { return x !== t && x.toLowerCase() === nv.toLowerCase(); }); })) { P.err = (isCo ? "There's already a company called " : co + " already has ") + nv + "."; return rer(); }
+    var from = isCo ? co + "|" : co + "|" + t, to = isCo ? nv + "|" : co + "|" + nv;
+    var moveKey = function (k) { return isCo ? (k.indexOf(from) === 0 ? to + k.slice(from.length) : k) : (k === from ? to : k.indexOf(from + "|") === 0 ? to + k.slice(from.length) : k); };
+    save(function (n) {
+      n.extra.forEach(function (x) {
+        if (isCo && x.co === co) x.co = nv;
+        if (!isCo && x.co === co) x.types = x.types.map(function (y) { return y === t ? nv : y; });
+      });
+      var np = {}; Object.keys(n.prod).forEach(function (k) { np[moveKey(k)] = n.prod[k]; }); n.prod = np;
+      n.hidden = n.hidden.map(function (h) { return isCo && h === co ? nv : moveKey(h); });
+    }, (isCo ? co : co + " " + t) + " is now " + (isCo ? nv : co + " " + nv) + ". Its settings moved with it.").then(function (ok) {
+      if (!ok) return;
+      if (isCo && P.co === co) P.co = nv; if (!isCo && P.co === co && P.type === t) P.type = nv;
+      P.ren = null; P.dkey = ""; rer();
+    });
+  }
   function delType(co, t) {
     save(function (n) {
       if (builtinType(co, t)) { if (n.hidden.indexOf(co + "|" + t) < 0) n.hidden.push(co + "|" + t); return; }
@@ -7997,16 +8025,25 @@ body.z1-locked .wrap{visibility:hidden}
     PG.all().forEach(function (c) {
       var co = c[0], off = hid.indexOf(co) > -1;
       if (off) return;
-      h += '<div class="z1-box" style="margin:0"><div style="display:flex;align-items:center;gap:6px;justify-content:space-between"><b>' + e(co) + "</b>" +
-        (P.confirm === "co:" + co ? '<span class="actions" style="margin:0"><button class="btn sm" data-pgs="delco" data-v="' + e(co) + '"' + dis() + ">" + (builtinCo(co) ? "Yes, hide it" : "Yes, delete") + '</button><button class="btn sm" data-pgs="noconfirm">Keep</button></span>'
-          : '<button class="btn sm" data-pgs="ask" data-v="co:' + e(co) + '" title="' + (builtinCo(co) ? "Hide" : "Delete") + " " + e(co) + '" aria-label="' + (builtinCo(co) ? "Hide" : "Delete") + " " + e(co) + '"' + dis() + ">✕</button>") + "</div>";
-      h += '<div class="chips" role="group" aria-label="' + e(co) + ' plan types" style="margin-top:6px">' + c[1].filter(function (t) { return hid.indexOf(co + "|" + t) < 0; }).map(function (t) {
-        var on = P.co === co && P.type === t, ck = "ty:" + co + "|" + t;
-        return '<span style="display:inline-flex;align-items:center;gap:2px"><button class="chip" data-pgs="pick" data-co="' + e(co) + '" data-v="' + e(t) + '" aria-pressed="' + on + '">' + e(t) + "</button>" +
-          (on ? (P.confirm === ck ? '<button class="btn sm" data-pgs="deltype" data-co="' + e(co) + '" data-v="' + e(t) + '"' + dis() + ">" + (builtinType(co, t) ? "Hide" : "Delete") + '?</button><button class="btn sm" data-pgs="noconfirm">No</button>'
-            : '<button class="btn sm" data-pgs="ask" data-v="' + e(ck) + '" title="' + (builtinType(co, t) ? "Hide" : "Delete") + " " + e(t) + '" aria-label="' + (builtinType(co, t) ? "Hide" : "Delete") + " " + e(co + " " + t) + '"' + dis() + ">✕</button>") : "") + "</span>";
-      }).join("") + "</div>";
-      if (P.co === co || !c[1].length) h += '<div style="display:flex;gap:6px;margin-top:8px"><input class="inp" style="flex:1" placeholder="New product for ' + e(co) + '" aria-label="New product for ' + e(co) + '" data-pgsn="type" data-co="' + e(co) + '" value="' + e(P.co === co ? P.newType : "") + '" maxlength="40"' + dis() + '><button class="btn sm" data-pgs="addtype" data-co="' + e(co) + '"' + dis() + ">+ Add</button></div>";
+      // Each company and product has Edit (rename) and Delete (Paolo, 2026-12-03: "Add edit delete company and product for
+      // easier management"). Built-in ones keep their names (their rates, forms and PDF go by the name) and are hidden, not erased.
+      var bco = builtinCo(co), cdel = bco ? "Hide" : "Delete";
+      h += '<div class="z1-box" style="margin:0">';
+      if (P.ren && P.ren.k === "co:" + co) h += renameRow("co", co, "", "Company name");
+      else h += '<div style="display:flex;align-items:center;gap:6px;justify-content:space-between;flex-wrap:wrap"><span><b>' + e(co) + "</b>" + (bco ? ' <span class="muted small" title="Built-in companies and products keep their names, because their rates, forms and PDF go by the name. You can hide them.">built in</span>' : "") + "</span>" +
+        (P.confirm === "co:" + co ? '<span class="actions" style="margin:0"><span class="small">' + (bco ? "Hide " + e(co) + " and its products?" : "Delete " + e(co) + ", its products and their settings?") + '</span><button class="btn sm" data-pgs="delco" data-v="' + e(co) + '"' + dis() + ">" + (bco ? "Yes, hide it" : "Yes, delete") + '</button><button class="btn sm" data-pgs="noconfirm">Keep</button></span>'
+          : '<span class="actions" style="margin:0">' + (bco ? "" : '<button class="btn sm" data-pgs="renco" data-v="' + e(co) + '" aria-label="Edit ' + e(co) + '"' + dis() + ">Edit</button>") +
+            '<button class="btn sm" data-pgs="ask" data-v="co:' + e(co) + '" title="' + cdel + " " + e(co) + '" aria-label="' + cdel + " " + e(co) + '"' + dis() + ">" + cdel + "</button></span>") + "</div>";
+      var types = c[1].filter(function (t) { return hid.indexOf(co + "|" + t) < 0; });
+      h += '<div role="list" aria-label="' + e(co) + ' products" style="display:flex;flex-direction:column;gap:4px;margin-top:6px">' + types.map(function (t) {
+        var on = P.co === co && P.type === t, ck = "ty:" + co + "|" + t, bt = builtinType(co, t), tdel = bt ? "Hide" : "Delete";
+        if (P.ren && P.ren.k === ck) return '<div role="listitem">' + renameRow("ty", co, t, "Product name") + "</div>";
+        return '<div role="listitem" style="display:flex;align-items:center;gap:6px;justify-content:space-between;flex-wrap:wrap"><button class="chip" data-pgs="pick" data-co="' + e(co) + '" data-v="' + e(t) + '" aria-pressed="' + on + '" title="Change its form, options, email and files">' + e(t) + "</button>" +
+          (P.confirm === ck ? '<span class="actions" style="margin:0"><span class="small">' + tdel + " " + e(t) + '?</span><button class="btn sm" data-pgs="deltype" data-co="' + e(co) + '" data-v="' + e(t) + '"' + dis() + ">Yes, " + tdel.toLowerCase() + '</button><button class="btn sm" data-pgs="noconfirm">No</button></span>'
+            : '<span class="actions" style="margin:0;flex-wrap:nowrap">' + (bt ? "" : '<button class="btn sm" data-pgs="rentype" data-co="' + e(co) + '" data-v="' + e(t) + '" aria-label="Edit ' + e(co + " " + t) + '"' + dis() + ">Edit</button>") +
+              '<button class="btn sm" data-pgs="ask" data-v="' + e(ck) + '" title="' + tdel + " " + e(co + " " + t) + '" aria-label="' + tdel + " " + e(co + " " + t) + '"' + dis() + ">" + tdel + "</button></span>") + "</div>";
+      }).join("") + (types.length ? "" : '<p class="muted small" style="margin:0">No products yet.</p>') + "</div>";
+      h += '<div style="display:flex;gap:6px;margin-top:8px;min-width:0"><input class="inp" style="flex:1;min-width:0" placeholder="New product for ' + e(co) + '" aria-label="New product for ' + e(co) + '" data-pgsn="type" data-co="' + e(co) + '" value="' + e(P.newTypeCo === co ? P.newType : "") + '" maxlength="40"' + dis() + '><button class="btn sm" data-pgs="addtype" data-co="' + e(co) + '"' + dis() + ">+ Add product</button></div>";
       h += "</div>";
     });
     // Add a company with its products in one go (Paolo, 2026-12-03: "In the Add company you should be able to add
@@ -8498,9 +8535,13 @@ body.z1-locked .wrap{visibility:hidden}
     else if (a === "noconfirm") P.confirm = "";
     else if (a === "addco") return addCompany(P.newCo);
     else if (a === "cotype") { P.newCoTypes = P.newCoTypes.indexOf(v) > -1 ? P.newCoTypes.filter(function (x) { return x !== v; }) : P.newCoTypes.concat([v]); return rer(); }
-    else if (a === "addtype") return addType(co, P.newType);
+    else if (a === "addtype") { var ti = [].slice.call(document.querySelectorAll('[data-pgsn="type"]')).filter(function (x) { return x.getAttribute("data-co") === co; })[0]; return addType(co, ti ? ti.value : P.newType); }
     else if (a === "delco") return delCompany(v);
     else if (a === "deltype") return delType(co, v);
+    else if (a === "renco") { P.ren = { k: "co:" + v, v: v }; P.confirm = ""; return rer(); }
+    else if (a === "rentype") { P.ren = { k: "ty:" + co + "|" + v, v: v }; P.confirm = ""; return rer(); }
+    else if (a === "rensave") return rename();
+    else if (a === "rencancel") { P.ren = null; return rer(); }
     else if (a === "restore") return restore(v);
     else if (a === "discard") P.dkey = "";
     else if (a === "rtable") d.table = v;
@@ -8596,7 +8637,7 @@ body.z1-locked .wrap{visibility:hidden}
     if (t.id === "pgsSig") { P.sig = t.innerHTML; return; }
     var vi = t.getAttribute("data-pgvi"); if (vi === "q") { V.q = t.value; clearTimeout(V.qt); V.qt = setTimeout(function () { var el = document.activeElement, pos = el && el.selectionStart; rer(); var b = document.querySelector('[data-pgvi="q"]'); if (b) { b.focus(); try { b.setSelectionRange(pos, pos); } catch (err) { /* ok */ } } }, 350); return; } if (vi === "asOf") { V.asOf = t.value; return; }
     var ve = t.getAttribute("data-pgve"); if (ve && V.edit) { V.edit[ve] = t.value; return; }
-    var n = t.getAttribute("data-pgsn"); if (n === "co") { P.newCo = t.value; return; } if (n === "type") { P.newType = t.value; return; } if (n === "cotypes") { P.newCoMore = t.value; var w = document.getElementById("pgsCoWill"); if (w) w.innerHTML = willAdd(); return; }
+    var n = t.getAttribute("data-pgsn"); if (n === "co") { P.newCo = t.value; return; } if (n === "type") { P.newType = t.value; P.newTypeCo = t.getAttribute("data-co"); return; } if (n === "ren" && P.ren) { P.ren.v = t.value; return; } if (n === "cotypes") { P.newCoMore = t.value; var w = document.getElementById("pgsCoWill"); if (w) w.innerHTML = willAdd(); return; }
     var a = t.getAttribute("data-pgsi"); if (!a || !P.d) return;
     var i = +t.getAttribute("data-i"), d = P.d;
     if (a === "flabel") d.fields[i].label = t.value;
@@ -8643,7 +8684,7 @@ body.z1-locked .wrap{visibility:hidden}
     if (S.view !== "pgsetup" || ev.key !== "Enter") return;
     if (ev.target && ev.target.getAttribute && ev.target.getAttribute("data-pgvi") === "q") { ev.preventDefault(); return rer(); }
     var n = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-pgsn"); if (!n) return;
-    ev.preventDefault(); if (n === "co" || n === "cotypes") addCompany(P.newCo); else addType(ev.target.getAttribute("data-co"), P.newType);
+    ev.preventDefault(); if (n === "ren") return rename(); if (n === "co" || n === "cotypes") addCompany(P.newCo); else addType(ev.target.getAttribute("data-co"), ev.target.value);
   }, true);
   function uploadNew(input) {
     var f = input.files && input.files[0]; input.value = ""; if (!f) return;
