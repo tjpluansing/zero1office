@@ -365,7 +365,7 @@
       sel("region", "Region (optional)", [["", "Choose the region"]].concat(regs.map(function (r) { return [r, REGION_NAME[r] || r]; })), ' data-pgr="1"') +
       sel("prov", "Province (optional)", [["", provs.length ? "Choose the province" : "Choose the region first"]].concat(provs.map(function (p) { return [p, title(p)]; })), ' data-pgr="1"' + (provs.length ? "" : " disabled")) +
       sel("city", "City or municipality (optional)", [["", cities.length ? "Choose the city" : "Choose the province first"]].concat(cities.map(function (c) { return [c, title(c)]; })), cities.length ? "" : " disabled") +
-      '</div><p class="muted small" style="margin:0">Where the client lives or works. Maya lists the nearest Primary Care Clinics, hospitals, clinics, physicians and dental clinics, and sends a MyMaxicare proposal back if this is missing. Only places with a Maxicare-accredited provider are listed.</p>';
+      '</div><p class="muted small" style="margin:0">Where the client lives or works. Maya lists the nearest Primary Care Clinics, hospitals, clinics, physicians and dental clinics. Leave it blank and the proposal still goes through, without that list. Only places with a Maxicare-accredited provider are listed.</p>';
   }
   function specPicker() {
     var specs = ["INTERNAL MEDICINE", "PEDIATRICS", "OBSTETRICS & GYNECOLOGY", "FAMILY MEDICINE", "GENERAL MEDICINE", "GENERAL SURGERY", "E.E.N.T.", "OPHTHALMOLOGY", "OTOLARYNGOLOGY-HEAD AND NECK SURGERY", "DERMATOLOGY", "PSYCHIATRY", "ORTHOPEDIC SURGERY", "UROLOGY", "PHYSICAL MEDICINE AND REHABILITATION", "NEUROSURGERY", "EMERGENCY MEDICINE"];
@@ -427,7 +427,7 @@
       if (v && f.type === "email" && !EMAIL_RE.test(v)) throw new Error(f.label + " doesn't look like an email address.");
       c.extra.push({ label: f.label, value: f.type === "date" && v ? longDate(v) : v });
     });
-    if ((pc.form || []).some(function (f) { return f && f.type === "location" && f.req; }) && !c.loc) throw new Error("Choose the client's location.");
+    // Location is always optional, even where a saved form marks it required (Paolo, 2026-12-03).
   }
   var DEFAULT_SPECS = ["INTERNAL MEDICINE", "PEDIATRICS", "OBSTETRICS & GYNECOLOGY", "FAMILY MEDICINE"];
   var REL = { spouse: "Spouse", child: "Child", parent: "Parent", sibling: "Sibling" };
@@ -878,7 +878,25 @@
   // Paolo, 2026-11-25: the template stays fixed; each generated email can be edited before approval (see mailEditor).
   try { localStorage.removeItem("zero1office:mxtemplate:v1"); } catch (err) { /* v62 kept an edited template here */ }
   function mxTemplate(name) { return "<p>Hi " + e(name) + ",</p>" + MX_BODY; }
-  var TPL_TAGS = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, UL: 1, OL: 1, LI: 1, A: 1, TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TH: 1, TD: 1 };
+  var TPL_TAGS = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, S: 1, UL: 1, OL: 1, LI: 1, A: 1, SPAN: 1, H2: 1, H3: 1, TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TH: 1, TD: 1 };
+  // Text formatting the Proposal setup editors can add (Paolo, 2026-12-03: "bold, italic, underline font, font size etc"):
+  // only these inline styles are kept, with plain values (no url(), expression() or markup).
+  var TPL_CSS = ["font-family", "font-size", "color", "background-color", "font-weight", "font-style", "text-decoration-line", "text-decoration", "text-align"];
+  var FONT_PX = { 1: "10px", 2: "13px", 3: "16px", 4: "18px", 5: "24px", 6: "32px", 7: "48px" };
+  function cleanCss(n, tag) {
+    var out = [], st = n.style || {};
+    if (n.tagName === "FONT") {
+      var f = n.getAttribute("face"), c = n.getAttribute("color"), z = n.getAttribute("size");
+      if (f) out.push("font-family:" + f); if (c) out.push("color:" + c); if (FONT_PX[z]) out.push("font-size:" + FONT_PX[z]);
+    }
+    TPL_CSS.forEach(function (k) {
+      var v = st.getPropertyValue ? st.getPropertyValue(k) : "";
+      if (!v || (k === "text-align" && !/^(P|LI|TD|TH|H2|H3)$/.test(tag)) || (k === "text-decoration" && st.getPropertyValue("text-decoration-line"))) return;
+      if (k === "text-decoration" || k === "text-decoration-line") v = v.split(/\s+/).filter(function (x) { return /^(underline|line-through|none)$/.test(x); }).join(" ");
+      out.push(k + ":" + v);
+    });
+    return out.filter(function (x) { var v = x.slice(x.indexOf(":") + 1); return v && v.length < 120 && /^[#\w\s,.'"%()-]+$/.test(v) && !/url|expression|javascript|behavior/i.test(v); }).join(";");
+  }
   function cleanTpl(html) { // keep simple formatting and safe links only
     var box = document.createElement("div"); box.innerHTML = html;
     (function walk(el) {
@@ -886,10 +904,12 @@
         if (n.nodeType === 3) return;
         if (n.nodeType !== 1) { n.remove(); return; }
         walk(n);
-        var tag = n.tagName === "DIV" ? "P" : n.tagName;
+        var tag = n.tagName === "DIV" ? "P" : n.tagName === "FONT" ? "SPAN" : n.tagName === "STRIKE" || n.tagName === "DEL" ? "S" : n.tagName === "H1" ? "H2" : n.tagName === "H4" ? "H3" : n.tagName;
         if (!TPL_TAGS[tag]) { if (/^(SCRIPT|STYLE|IFRAME|OBJECT|IMG|SVG)$/.test(n.tagName)) n.remove(); else { while (n.firstChild) n.parentNode.insertBefore(n.firstChild, n); n.remove(); } return; }
-        var href = tag === "A" ? n.getAttribute("href") || "" : "";
+        var href = tag === "A" ? n.getAttribute("href") || "" : "", css = tag === "TABLE" ? "" : cleanCss(n, tag);
+        if (tag === "SPAN" && !css) { while (n.firstChild) n.parentNode.insertBefore(n.firstChild, n); n.remove(); return; }
         var m = document.createElement(tag); while (n.firstChild) m.appendChild(n.firstChild);
+        if (css) m.setAttribute("style", css);
         if (tag === "A" && /^(https:\/\/|mailto:|tel:)/i.test(href)) m.setAttribute("href", href);
         if (tag === "TABLE") { m.setAttribute("border", "1"); m.setAttribute("cellpadding", "6"); m.setAttribute("cellspacing", "0"); m.setAttribute("style", "border-collapse:collapse;font-size:13px"); } // rate tables
         n.parentNode.replaceChild(m, n);
@@ -1118,7 +1138,7 @@
       else got.push(docs + " physicians");
       add(miss.length || far.length ? "fail" : "ok", miss.length ? "Missing from the provider list near " + pl + ": " + miss.join(", ") + "." : far.length ? "Not nearest first: " + far.join(", ") + "." :
         "Nearest providers to " + pl + " listed, client's city first: " + got.join(", ") + ".");
-    } else if (o.co === "Maxicare") add(o.kind !== "generic" ? "fail" : "warn", "No location given, so I can't list the nearest Primary Care Clinics, hospitals, clinics, physicians and dental clinics. Add the client's region and city.");
+    } else if (o.co === "Maxicare") add("ok", "No location given, so the proposal goes out without the nearest providers list. That's fine: region, province and city are optional."); // Paolo, 2026-12-03: "Region, Province and City of Municipality is optional. Proposal generation must push thru without them."
     if (o.kind !== "generic") {
       var tOk = o.email === o.tplBase;
       if (o.edited) {
