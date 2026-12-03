@@ -40,7 +40,8 @@
   function persona(e) {
     return "You are " + e.n + ", " + e.r + " in the " + e.d + " team." + (e.desc ? " What you do: " + e.desc + "." : "") +
       (e.k ? " You're measured by: " + e.k + "." : "") + (e.now ? " Right now you're on: " + e.now + "." : " You have no task right now.") +
-      (e.tasks && e.tasks.length ? " Your usual work: " + e.tasks.slice(0, 6).join("; ") + "." : "");
+      (e.tasks && e.tasks.length ? " Your usual work: " + e.tasks.slice(0, 6).join("; ") + "." : "") +
+      (window.Z1Agents ? window.Z1Agents.guidance(e) : ""); // instructions, rules and team rules from My agents (agentmgr.js)
   }
   function transcript(arr, people) {
     return arr.slice(-14).map(function (m) {
