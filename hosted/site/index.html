@@ -16618,9 +16618,9 @@ body.z1-locked .wrap{visibility:hidden}
     ".tile>*,.z1-stage>*,.expc>*{min-width:0;max-width:100%}" +
     ".tile .v,.z1-stage .v,.expc .v,.z1f-num{white-space:nowrap;overflow:hidden;text-overflow:clip;display:block}" +
     ".tile .k,.tile .h,.z1-stage .k,.z1-stage .h{white-space:normal;overflow-wrap:anywhere}" +
-    /* money flow: 4 across only when each card has room, else 2, else 1 */
+    /* money flow: 4 across only on wide screens (1500px+), 2 on laptops and tablets, 1 on phones */
     ".z1-flow{grid-template-columns:repeat(4,minmax(0,1fr))!important}" +
-    "@media (max-width:1279px){.z1-flow{grid-template-columns:repeat(2,minmax(0,1fr))!important}}" +
+    "@media (max-width:1499px){.z1-flow{grid-template-columns:repeat(2,minmax(0,1fr))!important}}" +
     ".tiles{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))!important}" +
     "@media (max-width:420px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))!important}}" +
     "@media (max-width:480px){.z1-flow{grid-template-columns:minmax(0,1fr)!important}}";
