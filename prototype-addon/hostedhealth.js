@@ -83,15 +83,23 @@
       if (!H.ai) return Promise.reject(fail("This version of the app has no AI connection."));
       return H.ai.status(true).then(function (st) {
         var keys = Object.keys((st && st.providers) || {}).filter(function (k) { return st.providers[k]; }).map(function (k) { return AI_NAME[k] || k; });
-        if (!st || !st.provider) throw fail("No AI key is added on the server yet (Supabase secrets ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY).", "not_set_up");
-        var who = AI_NAME[st.provider] || st.provider;
+        var chain = (st && st.chain) || (st && st.provider ? [st.provider] : []);
+        var off = Object.keys((st && st.off) || {}).filter(function (k) { return st.off[k] && st.providers && st.providers[k]; }).map(function (k) { return AI_NAME[k] || k; });
+        if (!keys.length) throw fail("No AI key is added on the server yet (Supabase secrets ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY).", "not_set_up");
+        if (!chain.length) throw fail("Every AI is disconnected. Connect one in Settings > AI brain.", "not_set_up");
+        var lines = [["Order", chain.map(function (k) { return AI_NAME[k] || k; }).join(" → ") + (st && st.backup === false ? " (backups off)" : "")], ["AI keys on the server", keys.join(", ")]];
+        if (off.length) lines.push(["Disconnected", off.join(", ")]);
+        // ask through the normal path, so the backups are tested the way Kara uses them
         return H.ai.ask("Reply with exactly the word: Ready", { modelTier: "quick" }).then(function (a) {
-          return { msg: who + " (" + (st.model || "default model") + ") answered: " + String(a && a.text || "").trim().slice(0, 40), lines: [["AI keys on the server", keys.join(", ") || "none"]] };
+          var who = AI_NAME[a && a.provider] || (a && a.provider) || "The AI", skipped = (a && a.tried) || [];
+          skipped.forEach(function (t) { lines.push([AI_NAME[t.provider] || t.provider, "skipped: " + t.why]); });
+          var msg = who + " (" + (a && a.model || "default model") + ") answered: " + String(a && a.text || "").trim().slice(0, 40);
+          if (skipped.length) return { warn: true, msg: msg + ". " + skipped.map(function (t) { return (AI_NAME[t.provider] || t.provider) + " failed (" + t.why + ")"; }).join("; ") + ", so a backup answered. Add credit or disconnect it in Settings > AI brain.", lines: lines };
+          return { msg: msg, lines: lines };
         }, function (e) {
           var m = String(e && e.message || "no answer");
-          var hint = /quota|billing|credit|insufficient|exceeded/i.test(m) ? " The " + who + " account has no API credit. Add credit, or pick another AI in Settings > AI brain." :
-            /key|auth|401|403/i.test(m) ? " The " + who + " key looks wrong. Replace it in Supabase secrets." : "";
-          throw fail(who + " didn't answer: " + m.slice(0, 160) + hint, e && e.code === "rate_limited" ? "rate_limited" : "server");
+          var hint = /credit/i.test(m) ? " Add API credit, or connect Gemini (free) in Settings > AI brain." : /key was refused|key|auth|401|403/i.test(m) ? " Replace the key in Supabase secrets." : /limit/i.test(m) ? " Gemini's free limit resets at 3 PM Manila." : "";
+          throw fail("No AI answered. " + m.slice(0, 200) + hint, e && e.code === "rate_limited" ? "rate_limited" : "server");
         });
       }, function (e) {
         throw fail("The z1-ai server function didn't answer: " + String(e && e.message || "no answer") + " Check that z1-ai is deployed in Supabase.", "server_unavailable");
