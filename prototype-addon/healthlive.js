@@ -9,9 +9,11 @@
   function live() { return typeof liveRows === "function" && typeof liveTest === "function"; }
   function rows() { try { return liveRows().filter(function (x) { return x.on; }); } catch (err) { return []; } }
   function sum() {
-    var on = rows(), ok = 0, bad = [], unk = 0;
-    on.forEach(function (x) { if (!x.st) unk++; else if (x.st.ok || x.st.warn) ok++; else bad.push(x); });
-    return { on: on, ok: ok, bad: bad, unk: unk };
+    // st.na: this connection doesn't exist in this copy of the app (app.ask-karla.com has no GHL, Google or Canva
+    // connection), so it is shown but counts neither as connected nor as a failure.
+    var on = rows(), ok = 0, bad = [], unk = 0, na = 0;
+    on.forEach(function (x) { if (!x.st) unk++; else if (x.st.na) na++; else if (x.st.ok || x.st.warn) ok++; else bad.push(x); });
+    return { on: on, ok: ok, bad: bad, unk: unk, na: na, n: on.length - na };
   }
   function when(t) { try { return new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Manila" }); } catch (err) { return ""; } }
 
@@ -19,21 +21,22 @@
   healthChecks = function () {
     var list = origChecks.apply(this, arguments);
     if (!live()) return list;
-    var s = sum(), pass = s.on.length > 0 && !s.bad.length; // "not checked yet" is not a failure
+    var s = sum(), pass = s.n > 0 && !s.bad.length; // "not checked yet" is not a failure
+    var naNote = s.na ? " " + s.na + " only work in the claude.ai copy." : "";
     var note = !s.on.length ? "No connections are switched on. Turn them on in Accesses." :
-      s.bad.length ? s.bad.length + " of " + s.on.length + " not connected: " + s.bad.map(function (x) { return x.n; }).join(", ") + ". See Connections below." :
-      s.unk ? s.ok + " of " + s.on.length + " connected, " + s.unk + " not checked yet. Press Check now." :
-      "All " + s.on.length + " connections answered a live check.";
+      s.bad.length ? s.bad.length + " of " + s.n + " not connected: " + s.bad.map(function (x) { return x.n; }).join(", ") + ". See Connections below." + naNote :
+      s.unk ? s.ok + " of " + s.n + " connected, " + s.unk + " not checked yet. Press Check now." + naNote :
+      "All " + s.n + " connections answered a live check." + naNote;
     return list.map(function (x) { return x[0] === "Tools connected" ? ["Tools connected", pass, note] : x; });
   };
 
   function card() {
     var s = sum();
     var h = '<div class="card pad" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap"><h3 style="margin:0">Connections</h3><span class="muted small">' +
-      (running ? "Checking " + Math.min(done + 1, total) + " of " + total + "…" : s.ok + " of " + s.on.length + " connected · live checks") + '</span></div>';
+      (running ? "Checking " + Math.min(done + 1, total) + " of " + total + "…" : s.ok + " of " + s.n + " connected · live checks") + '</span></div>';
     h += s.on.map(function (x) {
       var b = typeof liveBadge === "function" ? liveBadge(x) : "";
-      var sub = x.st ? (x.st.ok ? "Checked " + when(x.st.at) : (x.st.msg || "") + (x.st.at ? " · " + when(x.st.at) : "")) : "Not checked yet";
+      var sub = x.st ? (x.st.ok && !x.st.na ? (x.st.msg ? x.st.msg + " · " : "Checked ") + when(x.st.at) : (x.st.msg || "") + (x.st.at ? " · " + when(x.st.at) : "")) : "Not checked yet";
       return '<div class="row" style="align-items:flex-start"><span style="min-width:0"><b class="small">' + esc(x.n) + '</b><br><span class="muted" style="font-size:11px">' + esc(sub) + '</span></span>' + b + '</div>';
     }).join("");
     var off = (function () { try { return liveRows().filter(function (x) { return !x.on; }).length; } catch (err) { return 0; } })();
@@ -60,7 +63,7 @@
       if (done >= on.length) {
         running = false;
         try { S.data.health.last = nowLabel() + " today"; save(); } catch (err) { /* optional */ }
-        var s = sum(); toast("Checks finished: " + s.ok + " of " + s.on.length + " connections answered.");
+        var s = sum(); toast("Checks finished: " + s.ok + " of " + s.n + " connections answered.");
         if (S.view === "health") render(); return;
       }
       liveTest(on[done].id, true).then(function () { done++; if (S.view === "health") render(); next(); }, function () { done++; next(); });
