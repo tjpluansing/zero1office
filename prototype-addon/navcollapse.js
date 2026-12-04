@@ -51,4 +51,5 @@
   });
   var ms = document.getElementById("msearch"); if (ms) ms.addEventListener("input", function () { setTimeout(apply, 0); });
   apply();
+  window.Z1NavFold = { apply: apply };
 })();

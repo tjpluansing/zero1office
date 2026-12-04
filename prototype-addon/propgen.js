@@ -25,6 +25,82 @@
   ];
   var GROUP_TYPES = ["SME", "Corporate", "MPlus vs Corporate", "Group Plan", "Teacher", "Government", "Personnel"];
 
+  /* ---------- Proposal setup (Paolo, 2026-12-03: "a way to create, edit, delete in the proposal generator so I don't need
+     to use Claude"). Companies, plan types, form fields, plan options, email templates, attachments and the signature are
+     kept in the shared db doc meta/pgcfg (app_docs on app.ask-karla.com), edited on Clients & HMO > Proposal setup (pgsetup.js).
+     Anything not set there uses the built-in version below. Shape:
+       { extra: [{co, types: []}], hidden: ["Co", "Co|Type"], signature: html,
+         prod: { "Co|Type": { form: [field], own: bool, opts: [{id, n}], hideOpts: [id], tpl: {subject, body}, files: [item] },
+                 "Co|Type|optId": { tpl, files } } }
+     field = {id, label, type: text|number|date|email|tel|select|textarea|location, req, opts: [..]}
+     item = {t: "repo", id, label} | {t: "path", path, label, b64, mime} | {t: "gen"} (the client's proposal PDF) ---------- */
+  var CFG = { prod: {}, extra: [], hidden: [] }, CFG_DB = null;
+  function pkey(co, type, opt) { return co + "|" + type + (opt ? "|" + opt : ""); }
+  function pcfg(co, type, opt) { return (CFG.prod && CFG.prod[pkey(co, type, opt)]) || {}; }
+  function isHidden(co, type) { var h = CFG.hidden || []; return h.indexOf(co) > -1 || (type != null && h.indexOf(co + "|" + type) > -1); }
+  function allCompanies() { // built-in first, then added ones; added plan types join their company
+    var out = COMPANIES.map(function (c) { return [c[0], c[1].slice(), true]; });
+    (CFG.extra || []).forEach(function (x) {
+      var hit = out.filter(function (c) { return c[0] === x.co; })[0];
+      if (!hit) { hit = [x.co, [], false]; out.push(hit); }
+      (x.types || []).forEach(function (t) { if (hit[1].indexOf(t) < 0) hit[1].push(t); });
+    });
+    return out;
+  }
+  function companies() {
+    return allCompanies().filter(function (c) { return !isHidden(c[0]); }).map(function (c) { return [c[0], c[1].filter(function (t) { return !isHidden(c[0], t); })]; });
+  }
+  function isGroup(type) { return GROUP_TYPES.indexOf(type) > -1 || /\b(group|corporate|sme|company|companies|employees?|teachers?|government)\b/i.test(type || ""); }
+  function optsFor(co, type) { // the "Plan option" choices: built-in SME options plus any added in Proposal setup
+    var p = pcfg(co, type), hid = p.hideOpts || [], base = co === "Maxicare" && type === "SME" ? SME_OPTS : [];
+    return base.filter(function (o) { return hid.indexOf(o.id) < 0; }).concat((p.opts || []).map(function (o) { return { id: o.id, n: o.n, custom: true }; }));
+  }
+  function sigHtml() { return CFG.signature || KARLA_SIGNATURE; }
+  function withSig(html) { return CFG.signature ? String(html).split(KARLA_SIGNATURE).join(CFG.signature) : html; }
+  // {{Placeholder}} -> value. " for {{X}}" drops out when X is empty, so "Proposal for {{Company}}" still reads well.
+  function renderTpl(s, ctx, plain) {
+    var val = function (k) { k = String(k).trim().toLowerCase(); return ctx[k] == null ? "" : String(ctx[k]); };
+    s = String(s || "").replace(/\s+for\s+\{\{\s*([^}]+?)\s*\}\}/gi, function (m, k) { var x = k.trim().toLowerCase(); return x === "signature" || x === "attachments" || val(k) ? m : ""; });
+    return s.replace(/\{\{\s*([^}]+?)\s*\}\}/g, function (m, k) {
+      var x = k.trim().toLowerCase();
+      if (x === "signature") return plain ? "" : sigHtml();
+      if (x === "rates") return plain ? "" : rateHtml(ctx.__rates);
+      if (x === "attachments") { var L = ctx.__files || []; if (plain) return L.map(function (f) { return f.label; }).join(", "); return L.length ? "<p>I've attached:</p><ul>" + L.map(function (f) { return "<li>" + e(f.label) + "</li>"; }).join("") + "</ul>" : ""; }
+      return plain ? val(k) : e(val(k));
+    });
+  }
+  // A product's own rate table (Paolo, 2026-12-03: rates go with Individual, Family, SME and Corporate (Postpaid) plans).
+  // {title, cols: [plan names], rows: [{label, vals: []}], note}. Numbers show as pesos; anything else as typed.
+  function rateCell(v) { var t = String(v == null ? "" : v).trim(), n = Number(t.replace(/[₱,\s]/g, "")); return t && /^[₱\d,.\s]+$/.test(t) && !isNaN(n) ? peso0(n) : e(t); }
+  function rateHtml(rt) {
+    if (!rt || !rt.cols || !rt.cols.length || !rt.rows || !rt.rows.length) return "";
+    return (rt.title ? "<p><b>" + e(rt.title) + "</b></p>" : "") + '<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left">' + e(rt.corner || "") + "</th>" +
+      rt.cols.map(function (c) { return "<th>" + e(c) + "</th>"; }).join("") + "</tr></thead><tbody>" + rt.rows.map(function (r) {
+        return '<tr><th style="text-align:left">' + e(r.label) + "</th>" + rt.cols.map(function (c, i) { return '<td style="text-align:right">' + rateCell((r.vals || [])[i]) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table>" +
+      (rt.note ? "<p><i>" + e(rt.note) + "</i></p>" : "");
+  }
+  function tplCtx(c, files, co, type) {
+    var x = { "client name": c.name, "name": c.name, "client email": c.email, "email": c.email, "company": c.org || "", "insurer": co, "plan type": type,
+      "plan option": c.opt ? c.opt.n : "", "option": c.opt ? c.opt.n : "", "today": longDate(c.on || todayIso()), "mobile": c.mobile || "", "location": c.loc ? placeName(c.loc) : "", __files: files || [] };
+    (c.extra || []).forEach(function (f) { x[String(f.label).trim().toLowerCase()] = f.value; });
+    return x;
+  }
+  (function () {
+    var cl = window.claude; if (!cl || !cl.use) return;
+    cl.use("db").then(function (db) {
+      if (!db) return; CFG_DB = db;
+      try {
+        db.doc("meta/pgcfg").onSnapshot(function (d) {
+          var x = d && d.exists ? (typeof d.data === "function" ? d.data() : d.data) : null;
+          CFG = x ? JSON.parse(JSON.stringify(x)) : { prod: {}, extra: [], hidden: [] };
+          if (!CFG.prod) CFG.prod = {}; if (!Array.isArray(CFG.extra)) CFG.extra = []; if (!Array.isArray(CFG.hidden)) CFG.hidden = [];
+          applyRates();
+          if (S.view === "propgen" || S.view === "pgsetup") render();
+        }, function () { /* built-in setup stays */ });
+      } catch (err) { /* built-in setup stays */ }
+    }, function () { /* built-in setup stays */ });
+  })();
+
   /* ---------- MyMaxicare 2026 rates, checked against the primer and the summary proposals ---------- */
   var PLANS = [
     { id: "pp", n: "Platinum Plus", mbl: 250000, room: "Large Private", pecD: [20000, 24000, 28000, 32000, 36000, 40000], pecN: 20000 },
@@ -65,7 +141,17 @@
     ],
   };
   // Quarterly is "subject for approval": 28% of the annual fee, as in Karla's proposals.
-  function quarterly(annual) { return Math.round(annual * 0.28); }
+  function qpct() { var q = CFG.rates && +CFG.rates.qpct; return q > 0 && q < 100 ? q / 100 : 0.28; }
+  function quarterly(annual) { return Math.round(annual * qpct()); }
+  // Rates edited in Proposal setup (Paolo, 2026-12-03: "Include the rates aswell") replace the tables in place, so every
+  // reader (proposal, checks, Kara's knowledge base via Z1PG_DATA) sees them. The built-in 2026 tables are kept to go back to.
+  var RATES0 = JSON.parse(JSON.stringify(RATES)), PLANS0 = JSON.parse(JSON.stringify(PLANS));
+  function goodTable(t) { return Array.isArray(t) && t.length === BRACKETS.length && t.every(function (row) { return Array.isArray(row) && row.length === PLANS.length && row.every(function (c) { return Array.isArray(c) && c.length === 2 && c.every(function (n) { return typeof n === "number" && n > 0; }); }); }); }
+  function applyRates() {
+    var r = CFG.rates || {};
+    ["individual", "family"].forEach(function (t) { RATES[t] = JSON.parse(JSON.stringify(goodTable(r[t]) ? r[t] : RATES0[t])); });
+    PLANS.forEach(function (p, i) { var b = PLANS0[i], o = (r.plans && r.plans[i]) || {}; p.n = o.n || b.n; p.mbl = o.mbl > 0 ? +o.mbl : b.mbl; p.room = o.room || b.room; });
+  }
   var RIDERS = [
     { id: "dental", n: "Standard Dental Benefit", fee: [387, 209, 108], note: "Optional every year" },
     { id: "ci", n: "Critical Illness (42) up to ₱300,000", fee: [3610, 1950, 1011], note: "Optional in years 1–2, built in from year 3" },
@@ -76,6 +162,9 @@
       if (Math.abs(Math.round(r[0] * 0.54) - r[1]) > 1) console.warn("[proposal generator] check rate", k, BRACKETS[b], PLANS[p].n, r);
     }); }); });
   })();
+
+  // Shared with the insurer knowledge base (kb.js) so Ask Kara quotes the same MyMaxicare rates as the generator.
+  window.Z1PG_DATA = { plans: PLANS, brackets: BRACKETS, rates: RATES, riders: RIDERS, quarterly: quarterly, maxAge: 60 };
 
   /* ---------- ages ---------- */
   // The Individual and Family forms ask for age in years (Paolo, 2026-11-24): 0 means under one year old.
@@ -91,19 +180,79 @@
   function bracketOf(a) { return a.y <= 5 ? 0 : Math.ceil((a.y - 5) / 5); }
   /* ---------- provider data ---------- */
   var PD = null, DD = null, pdErr = "", ddErr = "", pdLoading = false, ddLoading = null;
+  /* Accredited provider lists (Paolo, 2026-12-03: "give a way to manage list of accredited hospitals, accredited doctors,
+     dental clinics, physicians, primary care clinic"). The lists come from providers.json / doctors.json (Sep 2026), or from
+     newer Maxicare Excel lists uploaded in Proposal setup > Accredited providers (stored as assets, pointed to by db doc
+     meta/pgprov {src: {p: {id, url}, d: {id, url}, asOf, at, by}}). Single entries added, changed or removed there are kept
+     in the same doc as edits and laid over whichever lists are in use:
+       fadd: [{n, k: H|P|C|D, r: region, p: province, c: city}], fdel: ["K|NAME"], fset: {"K|NAME": {n, r, p, c}} (changed in place),
+       dadd: [{n, s: specialty, sub, at: [facility names]}], ddel: ["NAME|SPECIALTY"]
+     A removed facility keeps its place in the list (kind "X"), so the physicians' facility numbers stay right. */
+  var PROV = { src: null, ed: {}, ready: false, db: null }, BPD = null, BDD = null, bpdP = null, bddP = null;
+  function provUrl(x, dflt) { return x && (x.url || (x.id ? "/_blob/" + x.id : "")) || dflt; }
+  var PCACHE = {}; // lists built in this browser, so they don't have to be downloaded again right after saving
+  function fromSrc(x, dflt) { return x && x.id && PCACHE[x.id] ? Promise.resolve(PCACHE[x.id]) : getJson(provUrl(x, dflt)); }
+  function getJson(u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
+  function baseProviders() { if (!bpdP) bpdP = fromSrc(PROV.src && PROV.src.p, "providers.json").then(function (j) { BPD = j; return j; }, function (err) { bpdP = null; throw err; }); return bpdP; }
+  function baseDoctors() { if (!bddP) bddP = fromSrc(PROV.src && PROV.src.d, "doctors.json").then(function (j) { BDD = j; return j; }, function (err) { bddP = null; throw err; }); return bddP; }
+  function fkey(k, n) { return k + "|" + String(n || "").trim().toUpperCase(); }
+  function withEdits(pd) {
+    var ed = PROV.ed || {}, del = {}, set = ed.fset || {}, out = { asOf: pd.asOf, regions: pd.regions.slice(), f: [] };
+    (ed.fdel || []).forEach(function (k) { del[k] = 1; });
+    var reg = function (r) { r = String(r || "").toUpperCase(); var i = out.regions.indexOf(r); if (i < 0) { out.regions.push(r); i = out.regions.length - 1; } return i; };
+    pd.f.forEach(function (f) {
+      var k = fkey(f[1], f[0]), c = set[k];
+      out.f.push(del[k] ? [f[0], "X", -1, "", ""] : c ? [String(c.n || f[0]).trim(), f[1], c.r ? reg(c.r) : f[2], String(c.p || "").toUpperCase().trim(), String(c.c || "").toUpperCase().trim(), 2] : f);
+    });
+    (ed.fadd || []).forEach(function (a) {
+      if (!a || !a.n || !a.k || !a.r) return;
+      var r = String(a.r).toUpperCase(), ri = out.regions.indexOf(r); if (ri < 0) { out.regions.push(r); ri = out.regions.length - 1; }
+      out.f.push([String(a.n).trim(), a.k, ri, String(a.p || "").toUpperCase().trim(), String(a.c || "").toUpperCase().trim(), 1]);
+    });
+    if ((ed.fadd || []).length || (ed.fdel || []).length || Object.keys(set).length) out.edited = true;
+    return out;
+  }
+  function doctorsWithEdits(dd, pd) {
+    var ed = PROV.ed || {}, del = {}, out = { asOf: dd.asOf, specs: dd.specs.slice(), d: [] }, byName = {};
+    (ed.ddel || []).forEach(function (k) { del[k] = 1; });
+    dd.d.forEach(function (d) { if (!del[String(d[0]).toUpperCase() + "|" + dd.specs[d[1]]]) out.d.push(d); });
+    pd.f.forEach(function (f, i) { if (f[1] !== "X") { var k = String(f[0]).toUpperCase(); if (!(k in byName)) byName[k] = i; } });
+    (ed.dadd || []).forEach(function (a) {
+      if (!a || !a.n || !a.s) return;
+      var sp = String(a.s).toUpperCase().trim(), si = out.specs.indexOf(sp); if (si < 0) { out.specs.push(sp); si = out.specs.length - 1; }
+      var at = (a.at || []).map(function (n) { return byName[String(n).toUpperCase().trim()]; }).filter(function (i) { return i != null; });
+      out.d.push([String(a.n).toUpperCase().trim(), si, String(a.sub || "").toUpperCase().trim(), at, 1]);
+    });
+    return out;
+  }
   function loadProviders() {
-    if (PD || pdLoading) return; pdLoading = true;
-    fetch("providers.json").then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (j) { PD = j; buildLoc(); if (S.view === "propgen") render(); })
+    if (PD || pdLoading) return; pdLoading = true; var gen = provGen;
+    baseProviders().then(function (j) { if (gen !== provGen) return; PD = withEdits(j); pdErr = ""; buildLoc(); if (S.view === "propgen") render(); })
       .catch(function () { pdErr = "The provider list didn't load. Reload the page to try again."; if (S.view === "propgen") render(); })
       .then(function () { pdLoading = false; });
   }
   function loadDoctors() {
     if (DD) return Promise.resolve(DD);
-    if (!ddLoading) ddLoading = fetch("doctors.json").then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (j) { DD = j; return j; }, function () { ddErr = "The physician list didn't load."; ddLoading = null; return null; });
+    if (!ddLoading) { var gen = provGen; ddLoading = Promise.all([baseProviders(), baseDoctors()]).then(function (x) { if (!PD) { PD = withEdits(x[0]); buildLoc(); } var d = doctorsWithEdits(x[1], PD); if (gen === provGen) DD = d; return d; }, function () { ddErr = "The physician list didn't load."; ddLoading = null; return null; }); }
     return ddLoading;
   }
+  var provGen = 0;
+  function provReset(srcChanged) { provGen++; PD = null; DD = null; pdLoading = false; ddLoading = null; pdErr = ""; ddErr = ""; if (srcChanged) { bpdP = null; bddP = null; BPD = null; BDD = null; } }
+  (function () {
+    var cl = window.claude; if (!cl || !cl.use) return;
+    cl.use("db").then(function (db) {
+      if (!db) return; PROV.db = db;
+      try {
+        db.doc("meta/pgprov").onSnapshot(function (d) {
+          var x = d && d.exists ? (typeof d.data === "function" ? d.data() : d.data) : null; x = x ? JSON.parse(JSON.stringify(x)) : {};
+          var srcChanged = JSON.stringify(x.src || null) !== JSON.stringify(PROV.src || null);
+          PROV.src = x.src || null; PROV.ed = { fadd: x.fadd || [], fdel: x.fdel || [], fset: x.fset || {}, dadd: x.dadd || [], ddel: x.ddel || [] }; PROV.ready = true;
+          provReset(srcChanged);
+          if (S.view === "propgen") { loadProviders(); render(); } else if (S.view === "pgsetup") render();
+        }, function () { /* built-in lists stay */ });
+      } catch (err) { /* built-in lists stay */ }
+    }, function () { /* built-in lists stay */ });
+  })();
   var LOC = {};
   function buildLoc() {
     LOC = {};
@@ -172,16 +321,21 @@
   var HIST_KEY = "zero1office-proposals:v1"; // company, type, date and status only: no client or member data is kept
   var G = { co: "", type: "", f: {}, members: [], specs: ["INTERNAL MEDICINE", "PEDIATRICS", "OBSTETRICS & GYNECOLOGY"], out: null, err: "", warn: [], sending: false, draft: null, review: null, tab: "email", mailErr: "" };
   function reset(keepPick) { var co = G.co, ty = G.type; G.f = {}; G.members = []; G.out = null; G.err = ""; G.warn = []; G.sending = false; G.draft = null; G.review = null; G.tab = "email"; G.mailErr = ""; G.mailEdit = false; G.tplDraft = null; G.ghl = null; G.ghlInfo = null; G.ghlStamp = null; if (!keepPick) { G.co = ""; G.type = ""; } else { G.co = co; G.type = ty; } }
-  function formKind() { if (G.co === "Maxicare" && G.type === "SME") return "mxs"; if (G.co === "Maxicare" && G.type === "Corporate") return "mxc"; if (G.co === "Maxicare" && G.type === "Prepaid") return "mxp"; if (G.co === "Maxicare" && G.type === "MPlus vs Corporate") return "mxv"; if (G.co === "Maxicare" && G.type === "Individual") return "mxi"; if (G.co === "Maxicare" && G.type === "Family") return "mxf"; return G.type ? "generic" : ""; }
+  function kindOf(co, type) { if (co === "Maxicare" && type === "SME") return "mxs"; if (co === "Maxicare" && type === "Corporate") return "mxc"; if (co === "Maxicare" && type === "Prepaid") return "mxp"; if (co === "Maxicare" && type === "MPlus vs Corporate") return "mxv"; if (co === "Maxicare" && type === "Individual") return "mxi"; if (co === "Maxicare" && type === "Family") return "mxf"; return type ? "generic" : ""; }
+  function formKind() { return kindOf(G.co, G.type); }
 
   /* ---------- view ---------- */
   function vPropgen() {
     loadProviders();
-    var h = '<div class="ph"><div><h2>Proposal generator</h2><p>Pick the company and the plan type, fill in the form, check the proposal, then email it to the client.</p></div><button class="btn sm" data-go="proposals">All proposals</button></div>';
-    h += '<div class="card pad stack"><h3>1. Company</h3><div class="chips" role="group" aria-label="Company">' + COMPANIES.map(function (c) {
+    var CO = companies();
+    if (G.co && !CO.some(function (c) { return c[0] === G.co; })) reset();
+    if (G.type && CO.filter(function (c) { return c[0] === G.co; })[0][1].indexOf(G.type) < 0) reset(true), G.type = "";
+    var h = '<div class="ph"><div><h2>Proposal generator</h2><p>Pick the company and the plan type, fill in the form, check the proposal, then email it to the client.</p></div><div class="actions" style="margin:0"><button class="btn sm" data-go="pgsetup" title="Companies, forms, email templates and files">Proposal setup</button><button class="btn sm" data-go="proposals">All proposals</button></div></div>';
+    h += '<div class="card pad stack"><h3>1. Company</h3><div class="chips" role="group" aria-label="Company">' + CO.map(function (c) {
       return '<button class="chip" data-pg="co" data-v="' + e(c[0]) + '" aria-pressed="' + (G.co === c[0]) + '">' + e(c[0]) + '</button>'; }).join("") + '</div>';
     if (G.co) {
-      var types = COMPANIES.filter(function (c) { return c[0] === G.co; })[0][1];
+      var types = CO.filter(function (c) { return c[0] === G.co; })[0][1];
+      if (!types.length) h += '<p class="muted small" style="margin:0">No plan types yet. Add them in Proposal setup.</p>';
       h += '<h3>2. Type</h3><div class="chips" role="group" aria-label="Plan type">' + types.map(function (t) {
         return '<button class="chip" data-pg="type" data-v="' + e(t) + '" aria-pressed="' + (G.type === t) + '">' + e(t) + '</button>'; }).join("") + '</div>';
     }
@@ -211,7 +365,7 @@
       sel("region", "Region (optional)", [["", "Choose the region"]].concat(regs.map(function (r) { return [r, REGION_NAME[r] || r]; })), ' data-pgr="1"') +
       sel("prov", "Province (optional)", [["", provs.length ? "Choose the province" : "Choose the region first"]].concat(provs.map(function (p) { return [p, title(p)]; })), ' data-pgr="1"' + (provs.length ? "" : " disabled")) +
       sel("city", "City or municipality (optional)", [["", cities.length ? "Choose the city" : "Choose the province first"]].concat(cities.map(function (c) { return [c, title(c)]; })), cities.length ? "" : " disabled") +
-      '</div><p class="muted small" style="margin:0">Where the client lives or works. Maya lists the nearest Primary Care Clinics, hospitals, clinics, physicians and dental clinics, and sends a MyMaxicare proposal back if this is missing. Only places with a Maxicare-accredited provider are listed.</p>';
+      '</div><p class="muted small" style="margin:0">Where the client lives or works. Maya lists the nearest Primary Care Clinics, hospitals, clinics, physicians and dental clinics. Leave it blank and the proposal still goes through, without that list. Only places with a Maxicare-accredited provider are listed.</p>';
   }
   function specPicker() {
     var specs = ["INTERNAL MEDICINE", "PEDIATRICS", "OBSTETRICS & GYNECOLOGY", "FAMILY MEDICINE", "GENERAL MEDICINE", "GENERAL SURGERY", "E.E.N.T.", "OPHTHALMOLOGY", "OTOLARYNGOLOGY-HEAD AND NECK SURGERY", "DERMATOLOGY", "PSYCHIATRY", "ORTHOPEDIC SURGERY", "UROLOGY", "PHYSICAL MEDICINE AND REHABILITATION", "NEUROSURGERY", "EMERGENCY MEDICINE"];
@@ -224,26 +378,56 @@
   }
   function form(k) {
     var h = '<form class="card pad stack" data-pgform="' + k + '" novalidate><h3>3. ' + e(G.co + " " + G.type) + ' details</h3>';
+    var pc = pcfg(G.co, G.type), OPTS = optsFor(G.co, G.type);
+    if (OPTS.length) h += '<fieldset class="fld" style="border:0;padding:0;margin:0"><legend style="padding:0">Plan option *</legend><div class="chips" role="group" aria-label="Plan option">' + OPTS.map(function (o) {
+      return '<button type="button" class="chip" data-pg="smeopt" data-v="' + e(o.id) + '" aria-pressed="' + (G.f.opt === o.id) + '">' + e(o.n) + "</button>"; }).join("") + "</div></fieldset>";
     if (k === "mxi") {
       h += '<div class="z1-three">' + inp("name", "Client's name *", "text", ' maxlength="120" autocomplete="off"') + inp("age", "Age *", "number", ' min="0" max="60" step="1" inputmode="numeric"') + inp("email", "Client's email *", "email", ' maxlength="160" autocomplete="off"') + '</div>' + locFields();
     } else if (k === "mxf") {
       h += '<div class="z1-three">' + inp("name", "Principal's name *", "text", ' maxlength="120" autocomplete="off"') + inp("age", "Principal's age *", "number", ' min="0" max="60" step="1" inputmode="numeric"') + inp("email", "Client's email *", "email", ' maxlength="160" autocomplete="off"') + '</div>' + members() + locFields();
     } else if (k === "mxs") {
-      h += '<fieldset class="fld" style="border:0;padding:0;margin:0"><legend style="padding:0">Plan option *</legend><div class="chips" role="group" aria-label="Plan option">' + SME_OPTS.map(function (o) {
-        return '<button type="button" class="chip" data-pg="smeopt" data-v="' + e(o.id) + '" aria-pressed="' + (G.f.opt === o.id) + '">' + e(o.n) + "</button>"; }).join("") + "</div></fieldset>" +
-        '<div class="z1-three">' + inp("name", "Client name *", "text", ' maxlength="120" autocomplete="off"') + inp("org", "Company name (optional)", "text", ' maxlength="160" autocomplete="off"') + inp("email", "Client's email *", "email", ' maxlength="160" autocomplete="off"') + "</div>";
+      h += '<div class="z1-three">' + inp("name", "Client name *", "text", ' maxlength="120" autocomplete="off"') + inp("org", "Company name (optional)", "text", ' maxlength="160" autocomplete="off"') + inp("email", "Client's email *", "email", ' maxlength="160" autocomplete="off"') + "</div>";
     } else if (k === "mxp") { // Paolo, 2026-11-25: Maxicare Prepaid asks only the client name (and the email to send to)
       h += '<div class="z1-three">' + inp("name", "Client name *", "text", ' maxlength="120" autocomplete="off"') + inp("email", "Client's email *", "email", ' maxlength="160" autocomplete="off"') + "</div>";
     } else if (k === "mxc" || k === "mxv") {
       h += '<div class="z1-three">' + inp("name", "Client name *", "text", ' maxlength="120" autocomplete="off"') + inp("org", "Company name *", "text", ' maxlength="160" autocomplete="off"') + inp("email", "Client's email *", "email", ' maxlength="160" autocomplete="off"') + "</div>";
+    } else if (pc.own) {
+      h += '<div class="z1-three">' + inp("name", "Client name *", "text", ' maxlength="120" autocomplete="off"') + inp("email", "Client's email *", "email", ' maxlength="160" autocomplete="off"') + "</div>";
     } else {
       h += genericFields();
     }
+    h += customFields(k, pc);
     if (k === "generic") h += '<label class="fld">Personal note to the client (optional)<textarea class="inp" id="pg-note" data-pgf="note" maxlength="1200" style="min-height:70px">' + e(G.f.note || "") + '</textarea></label>';
     if (G.warn.length) h += '<div class="z1-box" role="status">' + G.warn.map(function (w) { return '<p class="small" style="margin:0">⚠ ' + e(w) + '</p>'; }).join("") + '</div>';
     if (G.err) h += '<p class="err" role="alert">' + e(G.err) + '</p>';
     h += '<div class="actions"><button class="btn pri" type="submit">Generate proposal</button><button class="btn" type="button" data-pg="clear">Clear the form</button></div></form>';
     return h;
+  }
+  // Fields added in Proposal setup. Values are kept as G.f["x_" + id]; a "location" field shows the region/province/city pickers.
+  function hasLoc(k, pc) { return k === "mxi" || k === "mxf" || (k === "generic" && !pc.own); }
+  function customFields(k, pc) {
+    var L = (pc.form || []).filter(function (f) { return f && f.label; }); if (!L.length) return "";
+    var short = [], h = "", flush = function () { for (var i = 0; i < short.length; i += 3) h += '<div class="z1-three">' + short.slice(i, i + 3).join("") + "</div>"; short = []; };
+    L.forEach(function (f) {
+      var key = "x_" + f.id, lab = e(f.label) + (f.req ? " *" : " (optional)");
+      if (f.type === "location") { if (!hasLoc(k, pc)) { flush(); h += locFields(); } return; }
+      if (f.type === "textarea") { flush(); h += '<label class="fld">' + lab + '<textarea class="inp" id="pg-' + key + '" data-pgf="' + key + '" maxlength="1500" style="min-height:70px">' + e(G.f[key] || "") + "</textarea></label>"; return; }
+      if (f.type === "select") { short.push(sel(key, lab.replace(/^/, ""), [["", "Choose…"]].concat((f.opts || []).map(String)))); return; }
+      short.push(inp(key, lab, /^(number|date|email|tel)$/.test(f.type) ? f.type : "text", ' maxlength="200" autocomplete="off"'));
+    });
+    flush();
+    return h;
+  }
+  function readCustom(pc, c) {
+    c.extra = [];
+    (pc.form || []).forEach(function (f) {
+      if (!f || !f.label || f.type === "location") return;
+      var v = String(G.f["x_" + f.id] == null ? "" : G.f["x_" + f.id]).trim();
+      if (f.req && !v) throw new Error("Enter " + f.label + ".");
+      if (v && f.type === "email" && !EMAIL_RE.test(v)) throw new Error(f.label + " doesn't look like an email address.");
+      c.extra.push({ label: f.label, value: f.type === "date" && v ? longDate(v) : v });
+    });
+    // Location is always optional, even where a saved form marks it required (Paolo, 2026-12-03).
   }
   var DEFAULT_SPECS = ["INTERNAL MEDICINE", "PEDIATRICS", "OBSTETRICS & GYNECOLOGY", "FAMILY MEDICINE"];
   var REL = { spouse: "Spouse", child: "Child", parent: "Parent", sibling: "Sibling" };
@@ -290,26 +474,29 @@
   function generate() {
     G.err = ""; G.warn = [];
     var k = formKind(), f = G.f, c = {};
-    c.name = need(f.name, k === "generic" && GROUP_TYPES.indexOf(G.type) > -1 ? "Enter the contact person." : "Enter the client's name.");
+    c.name = need(f.name, k === "generic" && isGroup(G.type) && !pcfg(G.co, G.type).own ? "Enter the contact person." : "Enter the client's name.");
     c.email = need(f.email, "Enter the client's email so the proposal can be sent.");
     if (!EMAIL_RE.test(c.email)) throw new Error("The email address doesn't look right.");
     c.mobile = (f.mobile || "").trim();
     c.loc = readLoc(); c.note = (f.note || "").trim(); c.on = todayIso();
+    var pc = pcfg(G.co, G.type), OPTS = optsFor(G.co, G.type);
+    if (OPTS.length) { c.opt = OPTS.filter(function (o) { return o.id === f.opt; })[0]; if (!c.opt) throw new Error("Pick the plan option: " + OPTS.map(function (o) { return o.n; }).join(", ") + "."); }
+    readCustom(pc, c);
     if (k === "mxp") { finish(k, c); return Promise.resolve(); }
     if (k === "mxc" || k === "mxv") { // Paolo, 2026-11-25: Maxicare Corporate (and MPlus vs Corporate) asks the client name, company name and email
       c.org = need(f.org, "Enter the company name."); c.grp = true;
       finish(k, c); return Promise.resolve();
     }
     if (k === "mxs") { // Paolo, 2026-11-25: Maxicare SME asks only the option, client name, company (optional) and email
-      var opt = SME_OPTS.filter(function (o) { return o.id === f.opt; })[0]; if (!opt) throw new Error("Pick the plan option: Starter, MPlus Group, MPlus Small, MPlus or MPlus Rated.");
-      c.opt = opt; c.org = (f.org || "").trim(); c.grp = true;
+      c.org = (f.org || "").trim(); c.grp = true;
       finish(k, c); return Promise.resolve();
     }
     if (k === "mxi" || k === "mxf") {
       c.plans = PLANS; c.modes = [0, 1, 2]; c.riders = RIDERS;
       var pa = ageYears(f.age, k === "mxi" ? "the client's" : "the principal's");
       c.people = [{ name: c.name, rel: "Principal", age: pa }];
-      if (pa.y < 18) G.warn.push("The " + (k === "mxi" ? "client" : "principal") + " is under 18, so the application needs an appointed guardian.");
+      // Paolo, 2026-12-03: always allow clients under 18; a parent or legal guardian is the one asking for the proposal.
+      // This is a rule for the whole Proposals Team: runChecks below is run by whichever writer agentFor() picks.
       if (pa.y === 0) G.warn.push("Babies must be at least 15 days old to enroll.");
       if (k === "mxf") {
         if (!G.members.length) throw new Error("Add at least one family member. For one person, use the Individual form.");
@@ -327,21 +514,52 @@
       return loadDoctors().then(function () { finish(k, c); });
     }
     // generic
-    var grp = GROUP_TYPES.indexOf(G.type) > -1;
+    var grp = isGroup(G.type);
     c.grp = grp;
-    if (grp) { c.org = need(f.org, "Enter the company or group name."); c.heads = need(f.heads, "Enter how many employees or members to cover."); }
+    if (pc.own) { c.org = (c.extra.filter(function (x) { return /company|organi[sz]ation|employer|school|agency/i.test(x.label); })[0] || {}).value || ""; c.grp = grp && !!c.org; }
+    else if (grp) { c.org = need(f.org, "Enter the company or group name."); c.heads = need(f.heads, "Enter how many employees or members to cover."); }
     else { c.heads = G.type === "Individual" ? "1" : need(f.heads, "Enter how many people to cover."); c.ages = need(f.ages, "Enter the ages of the people to cover."); }
     ["position", "industry", "deps", "avgage", "budget", "current", "renewal", "room", "mbl", "mode", "ages"].forEach(function (x) { if (f[x] && !c[x]) c[x] = String(f[x]).trim(); });
-    if (G.co === "Maxicare" && c.loc) { c.near = nearby(c.loc); c.specs = G.specs.slice(); return loadDoctors().then(function () { finish(k, c); }); }
+    if (G.co === "Maxicare" && c.loc && !pc.own) { c.near = nearby(c.loc); c.specs = G.specs.slice(); return loadDoctors().then(function () { finish(k, c); }); }
     finish(k, c); return Promise.resolve();
+  }
+  function builtinFiles(k, co, type, c) {
+    var L = k === "mxs" ? smeFiles(c.opt) : k === "mxc" ? corpFiles() : k === "mxp" ? prepaidFiles() : k === "mxv" ? mvcFiles() : filesFor(co, type);
+    // Paolo, 2026-11-25: the proposal is saved as a PDF named "Client Name_Client Age_MyMaxicare" and attached second.
+    if (k === "mxi" || k === "mxf") L.splice(Math.min(1, L.length), 0, { gen: "pdf", name: pdfName(c), label: "Your MyMaxicare proposal (PDF)" });
+    return L;
+  }
+  // Files set in Proposal setup. The MyMaxicare proposal PDF always goes with Individual and Family (2nd unless moved).
+  function resolveFiles(items, k, c) {
+    var rows = window.Z1Files && window.Z1Files.rows ? window.Z1Files.rows() : [], pdf = k === "mxi" || k === "mxf", L = [];
+    items.forEach(function (it) {
+      if (!it) return;
+      if (it.t === "gen") { if (pdf) L.push({ gen: "pdf", name: pdfName(c), label: "Your MyMaxicare proposal (PDF)" }); return; }
+      if (it.t === "repo") {
+        var r = rows.filter(function (x) { return x.id === it.id; })[0], lab = it.label || (r ? r.name.replace(/\.[a-z0-9]{1,6}$/i, "") : "File");
+        L.push(r ? { repo: r, path: "", name: withExt(lab, r.name), label: lab } : { path: "", name: lab, label: lab, missing: true });
+        return;
+      }
+      var lb = it.label || String(it.path || "").split("/").pop();
+      L.push({ path: it.path || "", name: withExt(lb, it.path), label: lb, b64: !!it.b64, mime: it.mime || undefined, missing: !it.path });
+    });
+    if (pdf && !L.some(function (f) { return f.gen; })) L.splice(Math.min(1, L.length), 0, { gen: "pdf", name: pdfName(c), label: "Your MyMaxicare proposal (PDF)" });
+    return L;
   }
   function finish(k, c) {
     var out = k === "generic" ? genericEmail(c) : k === "mxs" ? { subject: "Maxicare SME Plan Proposal" + (c.org ? " for " + c.org : ""), proposal: "" } : k === "mxc" ? { subject: "Maxicare Corporate Plan Proposal for " + c.org, proposal: "" } : k === "mxp" ? { subject: "Maxicare Prepaid Health Cards Proposal", proposal: "" } : k === "mxv" ? { subject: "Maxicare HMO Plan Proposal for " + c.org, proposal: "" } : maxicareEmail(k, c);
     out.to = c.email; out.kind = k; out.co = G.co; out.type = G.type; out.c = c;
-    out.files = k === "mxs" ? smeFiles(c.opt) : k === "mxc" ? corpFiles() : k === "mxp" ? prepaidFiles() : k === "mxv" ? mvcFiles() : filesFor(G.co, G.type);
-    // Paolo, 2026-11-25: the proposal is saved as a PDF named "Client Name_Client Age_MyMaxicare" and attached second.
-    if (k === "mxi" || k === "mxf") out.files.splice(Math.min(1, out.files.length), 0, { gen: "pdf", name: pdfName(c), label: "Your MyMaxicare proposal (PDF)" });
-    out.email = emailTemplate(k, c, out.files);
+    var oid = c.opt && c.opt.id, setFiles = pcfg(G.co, G.type, oid).files || pcfg(G.co, G.type).files, tp = pcfg(G.co, G.type, oid).tpl || pcfg(G.co, G.type).tpl;
+    out.files = setFiles ? resolveFiles(setFiles, k, c) : builtinFiles(k, G.co, G.type, c);
+    var rctx = tplCtx(c, out.files, G.co, G.type); rctx.__rates = pcfg(G.co, G.type, oid).rtable || pcfg(G.co, G.type).rtable;
+    out.email = tp && tp.body ? renderTpl(tp.body, rctx) : emailTemplate(k, c, out.files);
+    if (tp && tp.subject) out.subject = renderTpl(tp.subject, tplCtx(c, out.files, G.co, G.type), true).replace(/\s+/g, " ").trim() || out.subject;
+    var rt = pcfg(G.co, G.type, oid).rtable || pcfg(G.co, G.type).rtable;
+    if (rt && !(tp && tp.body && /\{\{\s*rates\s*\}\}/i.test(tp.body))) { // no {{Rates}} in the template: the table goes just before the signature
+      var rh = rateHtml(rt), at = out.email.indexOf(KARLA_SIGNATURE); if (at < 0 && CFG.signature) at = out.email.indexOf(CFG.signature);
+      out.email = at > -1 ? out.email.slice(0, at) + rh + out.email.slice(at) : out.email + rh;
+    }
+    out.email = withSig(out.email); out.tplBase = out.email; out.custom = !!(tp && tp.body); out.rtable = rt || null;
     out.html = k === "generic" ? out.email + "<hr>" + out.proposal : out.email;
     G.out = out; G.draft = null; G.mailErr = "";
     sendToAgent();
@@ -536,6 +754,7 @@
     function add(l, v) { if (v != null && String(v).trim() !== "") rows.push(["<b>" + l + "</b>", e(v)]); }
     if (c.grp) { add("Company or group", c.org); add("Contact", c.name + (c.position ? ", " + c.position : "")); add("Industry", c.industry); add("Employees or members", c.heads); add("Dependents", c.deps); add("Average age", c.avgage); add("Current HMO", c.current); add("Current plan renews on", c.renewal ? longDate(c.renewal) : ""); }
     else { add("Name", c.name); add("People to cover", c.heads); add("Ages", c.ages); add("Current HMO", c.current); }
+    (c.extra || []).forEach(function (x) { add(e(x.label), x.value); });
     add("Location", placeName(c.loc)); add("Preferred room", c.room); add("Preferred benefit limit", c.mbl ? peso0(c.mbl) : ""); add("Budget", c.budget ? peso0(c.budget) + (c.grp ? " per head a year" : " a year") : ""); add("Payment mode", c.mode);
     h += tbl(["Details", ""], rows);
     h += "<h2>Next steps</h2><ul><li>I'll prepare the " + e(G.co) + " plan options and rates that fit " + (c.grp ? "your group" : "you") + " and send them within 1 to 2 business days.</li><li>If anything above needs correcting, or you'd like to add " + (c.grp ? "your census (names, birthdates and gender)" : "the birthdates of everyone to be covered") + ", just reply to this email.</li></ul>";
@@ -563,6 +782,25 @@
     "Maxicare_Corporate_Standard Plan": "files/corp/corporate-standard-plan.pdf",
     "Maxicare_Prospective Corporate Account Form (PCAF)": "files/corp/pcaf.pdf",
   };
+  // app.ask-karla.com ships the rest of Karla's standard files in files/std (Paolo, 2026-12-01: the Prepaid proposal was left
+  // for manual attaching), so every product's files go into the Outlook draft. claude.ai keeps its own published files.
+  var STD_PATHS = {
+    "Maxicare_Prepaid Health Cards_2026_Proposal": "files/std/maxicare-prepaid-health-cards-2026-proposal.pdf",
+    "Maxicare_SME_MPlus Plan_Rated Proposal": "files/std/maxicare-sme-mplus-plan-rated-proposal.pdf",
+    "Maxicare_SME_MPlus Plan_Standard Proposal": "files/std/maxicare-sme-mplus-plan-standard-proposal.pdf",
+    "Maxicare_SME_MPlus Plan_Template": "files/std/maxicare-sme-mplus-plan-template.xlsx",
+    "Maxicare_SME_MPlus-10-19Group Plan_Standard Proposal": "files/std/maxicare-sme-mplus-10-19group-plan-standard-proposal.pdf",
+    "Maxicare_SME_MPlus-20-99Small Plan_Standard Proposal": "files/std/maxicare-sme-mplus-20-99small-plan-standard-proposal.pdf",
+    "Maxicare_SME_Starter Plan_Standard Proposal": "files/std/maxicare-sme-starter-plan-standard-proposal.pdf",
+    "Maxicare_SME_Starter Plan_Template": "files/std/maxicare-sme-starter-plan-template.xlsx",
+    "OPTION 1_Maxicare_SME_MPlus Plan_Standard Proposal": "files/std/option-1-maxicare-sme-mplus-plan-standard-proposal.pdf",
+    "OPTION 1_Maxicare_SME_MPlus Plan_Template": "files/std/option-1-maxicare-sme-mplus-plan-template.xlsx",
+    "OPTION 2_Maxicare_CORP_Primer": "files/std/option-2-maxicare-corp-primer.pdf",
+  };
+  if (window.Z1Host) Object.keys(STD_PATHS).forEach(function (k) { if (!SME_PATHS[k]) SME_PATHS[k] = STD_PATHS[k]; });
+  // The name a file goes out with: its label plus the extension of the file behind it.
+  function withExt(n, path) { var m = /(\.[a-z0-9]+)$/i.exec(String(path || "").replace(/\.b64\.txt$/, "")); return m && !/\.[a-z0-9]{2,4}$/i.test(n) ? n + m[1] : n; }
+  function std(n, extra) { var pth = SME_PATHS[n] || ""; var f = { path: pth, name: withExt(n, pth), label: n, missing: !pth }; for (var k in extra || {}) f[k] = extra[k]; return f; }
   var SME_EXT = { "Maxicare_Corporate_Standard Plan": ".pdf", "Maxicare_Corporate Set Up_Template": ".xlsx", "Maxicare_Prospective Corporate Account Form (PCAF)": ".pdf" };
   // Maxicare Corporate (Paolo, 2026-11-25), in his order
   // A file uploaded in Settings > Files and linked to an attachment slot replaces the built-in one (Paolo, 2026-11-25).
@@ -589,7 +827,7 @@
   function prepaidFiles() {
     return fromRepo([
       { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
-      { path: "", name: "Maxicare_Prepaid Health Cards_2026_Proposal", label: "Maxicare_Prepaid Health Cards_2026_Proposal", missing: true },
+      std("Maxicare_Prepaid Health Cards_2026_Proposal"),
     ]);
   }
   // Maxicare MPlus vs Corporate (Paolo, 2026-11-25), in his order. Each OPTION file has its own attachment slot
@@ -600,9 +838,9 @@
     return fromRepo([
       { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
       { path: MX_FILES[2][0], name: MX_FILES[2][1], label: "Maxicare_PCCs_and_Other_Services" },
-      { path: "", name: L[0], label: L[0], slots: [L[0], mp.prop], prefix: "OPTION 1_", missing: true },
-      { path: "", name: L[1], label: L[1], slots: [L[1], mp.tpl], prefix: "OPTION 1_", missing: true },
-      { path: "", name: L[2], label: L[2], slots: [L[2]], missing: true },
+      std(L[0], { slots: [L[0], mp.prop], prefix: "OPTION 1_" }),
+      std(L[1], { slots: [L[1], mp.tpl], prefix: "OPTION 1_" }),
+      std(L[2], { slots: [L[2]] }),
       { path: "files/corp/corporate-set-up-template.xlsx.b64.txt", b64: true, mime: X, name: L[3] + ".xlsx", label: L[3], slots: [L[3], "Maxicare_Corporate Set Up_Template"], prefix: "OPTION 2_" },
       { path: SME_PATHS["Maxicare_Corporate_Standard Plan"], name: L[4] + ".pdf", label: L[4], slots: [L[4], "Maxicare_Corporate_Standard Plan"], prefix: "OPTION 2_" },
       { path: SME_PATHS["Maxicare_Prospective Corporate Account Form (PCAF)"], name: L[5] + ".pdf", label: L[5], slots: [L[5], "Maxicare_Prospective Corporate Account Form (PCAF)"], prefix: "OPTION 2_" },
@@ -618,11 +856,15 @@
     ]);
   }
   function smeFiles(opt) {
+    if (!opt.prop) return fromRepo([ // an option added in Proposal setup has no built-in files: pubmat and PCCs guide, then whatever is set there
+      { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
+      { path: MX_FILES[2][0], name: MX_FILES[2][1], label: "Maxicare_PCCs_and_Other_Services" },
+    ]);
     return fromRepo([
       { path: MX_FILES[0][0], name: "Karla Luansing_Maxicare_HMO Pubmat.jpg", label: "Karla Luansing_Maxicare_HMO Pubmat" },
       { path: MX_FILES[2][0], name: MX_FILES[2][1], label: "Maxicare_PCCs_and_Other_Services" },
-      { path: SME_PATHS[opt.prop] || "", name: opt.prop, label: opt.prop, missing: !SME_PATHS[opt.prop] },
-      { path: SME_PATHS[opt.tpl] || "", name: opt.tpl, label: opt.tpl, missing: !SME_PATHS[opt.tpl] },
+      std(opt.prop),
+      std(opt.tpl),
     ]);
   }
   function filesFor(co, type) { return (FILES[co + "|" + type] || []).map(function (f) { return { path: f[0], name: f[1], label: f[2] }; }); }
@@ -636,7 +878,25 @@
   // Paolo, 2026-11-25: the template stays fixed; each generated email can be edited before approval (see mailEditor).
   try { localStorage.removeItem("zero1office:mxtemplate:v1"); } catch (err) { /* v62 kept an edited template here */ }
   function mxTemplate(name) { return "<p>Hi " + e(name) + ",</p>" + MX_BODY; }
-  var TPL_TAGS = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, UL: 1, OL: 1, LI: 1, A: 1 };
+  var TPL_TAGS = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, S: 1, UL: 1, OL: 1, LI: 1, A: 1, SPAN: 1, H2: 1, H3: 1, TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TH: 1, TD: 1 };
+  // Text formatting the Proposal setup editors can add (Paolo, 2026-12-03: "bold, italic, underline font, font size etc"):
+  // only these inline styles are kept, with plain values (no url(), expression() or markup).
+  var TPL_CSS = ["font-family", "font-size", "color", "background-color", "font-weight", "font-style", "text-decoration-line", "text-decoration", "text-align"];
+  var FONT_PX = { 1: "10px", 2: "13px", 3: "16px", 4: "18px", 5: "24px", 6: "32px", 7: "48px" };
+  function cleanCss(n, tag) {
+    var out = [], st = n.style || {};
+    if (n.tagName === "FONT") {
+      var f = n.getAttribute("face"), c = n.getAttribute("color"), z = n.getAttribute("size");
+      if (f) out.push("font-family:" + f); if (c) out.push("color:" + c); if (FONT_PX[z]) out.push("font-size:" + FONT_PX[z]);
+    }
+    TPL_CSS.forEach(function (k) {
+      var v = st.getPropertyValue ? st.getPropertyValue(k) : "";
+      if (!v || (k === "text-align" && !/^(P|LI|TD|TH|H2|H3)$/.test(tag)) || (k === "text-decoration" && st.getPropertyValue("text-decoration-line"))) return;
+      if (k === "text-decoration" || k === "text-decoration-line") v = v.split(/\s+/).filter(function (x) { return /^(underline|line-through|none)$/.test(x); }).join(" ");
+      out.push(k + ":" + v);
+    });
+    return out.filter(function (x) { var v = x.slice(x.indexOf(":") + 1); return v && v.length < 120 && /^[#\w\s,.'"%()-]+$/.test(v) && !/url|expression|javascript|behavior/i.test(v); }).join(";");
+  }
   function cleanTpl(html) { // keep simple formatting and safe links only
     var box = document.createElement("div"); box.innerHTML = html;
     (function walk(el) {
@@ -644,11 +904,14 @@
         if (n.nodeType === 3) return;
         if (n.nodeType !== 1) { n.remove(); return; }
         walk(n);
-        var tag = n.tagName === "DIV" ? "P" : n.tagName;
+        var tag = n.tagName === "DIV" ? "P" : n.tagName === "FONT" ? "SPAN" : n.tagName === "STRIKE" || n.tagName === "DEL" ? "S" : n.tagName === "H1" ? "H2" : n.tagName === "H4" ? "H3" : n.tagName;
         if (!TPL_TAGS[tag]) { if (/^(SCRIPT|STYLE|IFRAME|OBJECT|IMG|SVG)$/.test(n.tagName)) n.remove(); else { while (n.firstChild) n.parentNode.insertBefore(n.firstChild, n); n.remove(); } return; }
-        var href = tag === "A" ? n.getAttribute("href") || "" : "";
+        var href = tag === "A" ? n.getAttribute("href") || "" : "", css = tag === "TABLE" ? "" : cleanCss(n, tag);
+        if (tag === "SPAN" && !css) { while (n.firstChild) n.parentNode.insertBefore(n.firstChild, n); n.remove(); return; }
         var m = document.createElement(tag); while (n.firstChild) m.appendChild(n.firstChild);
-        if (tag === "A" && /^(https:\/\/|mailto:)/i.test(href)) m.setAttribute("href", href);
+        if (css) m.setAttribute("style", css);
+        if (tag === "A" && /^(https:\/\/|mailto:|tel:)/i.test(href)) m.setAttribute("href", href);
+        if (tag === "TABLE") { m.setAttribute("border", "1"); m.setAttribute("cellpadding", "6"); m.setAttribute("cellspacing", "0"); m.setAttribute("style", "border-collapse:collapse;font-size:13px"); } // rate tables
         n.parentNode.replaceChild(m, n);
       });
     })(box);
@@ -684,6 +947,14 @@
     "<p>If you have any questions or need clarifications, please feel free to reach out to me at 0977 217 6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>I would be happy to assist you in identifying the most suitable healthcare protection option based on your needs and budget.</p>" +
     "<p>Thank you, and I look forward to assisting you with your healthcare protection needs.</p>" + KARLA_SIGNATURE;
+  // Paolo, 2026-12-01: every link in the proposal emails is clickable. The two working files point at the Google Sheet
+  // Karla's own SME emails link to (her Maxicare Gmail, Nov 2026). Used by the SME and MPlus vs Corporate emails.
+  var WORKING_FILE = "https://docs.google.com/spreadsheets/d/1Lx2NgTjXna-jdp71AuzLv_i7G6V6e4C4FREnm8iyCWs/edit?gid=644421052#gid=644421052";
+  var QUICK_LINKS = "<p><b>QUICK LINKS &amp; RESOURCES</b></p><ul>" +
+    "<li>Maxicare Website: <a href=\"https://www.maxicare.com.ph/#care-center\">List of Accredited Provider Hospitals/Clinics and Doctors</a></li>" +
+    "<li>Working Files: <a href=\"" + WORKING_FILE + "\">List of Accredited Provider Hospitals/Clinics and Doctors</a></li>" +
+    "<li>Maxicare Clinics (PCCs): <a href=\"https://www.maxicare.com.ph/services/visit-locations\">(Contact details, Address, and Operating Hours)</a></li>" +
+    "<li>Working File: <a href=\"" + WORKING_FILE + "\">List of ACU/PEME Providers</a></li></ul>";
   function mvcTemplate(name) { return "<p>Dear " + e(name) + ",</p>" + MVC_BODY; }
   // Karla's Maxicare MPlus vs Corporate email, word for word as Paolo sent it (2026-11-25); "Sir/Madam" becomes the client's name.
   var MVC_BODY = "<p>Good day!</p>" +
@@ -722,8 +993,7 @@
     "<li><b>Proposal Turnaround Time:</b> The Account Officer will prepare and send the formal proposal in a minimum of 10 working days, provided there are no employees or dependents over the standard age limit.</li></ul>" +
     "<p>Attached is the template for the Employee Benefit Setup. This will be helpful if you have not yet provided details of your current HMO coverage, as it will allow us to provide a more accurate quotation.<br>Please fill this out with your chosen benefit preferences and send your BIR Form 2303 so we can verify your registered business type.<br>Additionally, I’ve attached a sample Standard Corporate HMO plan and a list of add-on benefits for your reference.</p>" +
     "<p>Please note that as a Maxicare member, you can enjoy free and unlimited consultations and laboratory procedures exclusively at Maxicare Primary Care Clinics (PCCs).<br>These services availed at PCCs will not be deducted from your Maximum Benefit Limit (MBL).</p>" +
-    "<p><b>List of Accredited Provider Hospitals/Clinics and Doctors</b><br>Working Files: <a href=\"https://docs.google.com/spreadsheets/d/1aOsCNVLq6yVgX11I5e5k23qYom4wIdxaXT27gS6N5YE/edit?gid=2134231315#gid=2134231315\">https://docs.google.com/spreadsheets/d/1aOsCNVLq6yVgX11I5e5k23qYom4wIdxaXT27gS6N5YE/edit?gid=2134231315#gid=2134231315</a><br>Maxicare Website: <a href=\"https://www.maxicare.com.ph/#care-center\">https://www.maxicare.com.ph/#care-center</a></p>" +
-    "<p><b>List of Maxicare Primary Care Clinics (PCCs)</b><br>Maxicare Website: <a href=\"https://www.maxicare.com.ph/services/visit-locations\">https://www.maxicare.com.ph/services/visit-locations</a></p>" +
+    QUICK_LINKS +
     "<p><b>9 Major Hospitals of Maxicare</b></p><ul>" + ["Asian Hospital and Medical Center", "Cardinal Santos Medical Center", "Cebu Doctors University Hospital", "Chong Hua Hospital", "Davao Doctors Hospital", "Makati Medical Center", "St. Luke's Medical Center - Global City", "St. Luke's Medical Center - Quezon City", "The Medical City"].map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" +
     "<p>I'd be happy to discuss our products and programs in greater detail at your most convenient time.<br>When would be a good time to schedule the meeting, this week or next week?</p>" +
     "<p>Should you have any questions or need clarifications, please feel free to contact me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
@@ -762,10 +1032,12 @@
     "<p><b>Useful Links:</b></p><ul>" +
     "<li><a href=\"https://www.maxicare.com.ph/services/visit-locations\">Maxicare Primary Care Clinic Locations</a></li>" +
     "<li><a href=\"https://www.maxicare.com.ph/#care-center\">Accredited Hospitals, Clinics, and Doctors</a></li>" +
-    "<li>Working File - List of ACU/PEME Providers</li></ul>" +
+    "<li><a href=\"" + WORKING_FILE + "\">Working File - List of ACU/PEME Providers</a></li></ul>" +
     "<p>Should you have any questions or need further clarification, please feel free to reach out to me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>Thank you, and I look forward to the opportunity to serve as your trusted Health Benefit Solutions Partner.</p>" + KARLA_SIGNATURE;
-  function smeTemplate(name) { return "<p>Dear " + e(name) + ",</p>" + SME_BODY; }
+  // Paolo, 2026-12-01: the Starter plan is for 3-9 employees, so its email says so instead of 10-99.
+  // Paolo, 2026-12-01: MPlus Group is for 10-19 employees and MPlus Small for 20-99, so their emails say so too.
+  function smeTemplate(name, opt) { var b = SME_BODY; if (opt && opt.id === "starter") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 3–9 employees"); else if (opt && opt.id === "group") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 10–19 employees"); else if (opt && opt.id === "small") b = b.replace("initial headcount of 10–99 employees", "initial headcount of 20–99 employees"); return "<p>Dear " + e(name) + ",</p>" + b; }
   // Karla's MaxicarePlus SME email, word for word as Paolo sent it (2026-11-25); "Sir/Madam" becomes the client's name.
   var SME_BODY = "<p>Good day!</p>" +
     "<p>For your review and consideration, I am pleased to present MaxicarePlus, an HMO plan designed for Small and Medium Enterprises (SMEs) with an initial headcount of 10–99 employees.</p>" +
@@ -790,16 +1062,12 @@
     "<li>Attached is the Employee Benefit Setup template. This will be helpful if you have not yet provided details of your current HMO coverage, as it will allow us to provide a more accurate quotation.</li>" +
     "<li>Please fill this out with your chosen benefit preferences and send your BIR Form 2303 so we can verify your registered business type.</li></ul>" +
     "<p><b>💡Make the Most of Maxicare Clinics (PCCs)</b><br>Your employees can enjoy unlimited consultations and laboratory procedures at Maxicare PCCs without deductions from their MBL, helping preserve their benefit limits for other covered medical needs.</p>" +
-    "<p><b>QUICK LINKS &amp; RESOURCES</b></p><ul>" +
-    "<li>Maxicare Website: <a href=\"https://www.maxicare.com.ph/#care-center\">List of Accredited Provider Hospitals/Clinics and Doctors</a></li>" +
-    "<li>Working Files: List of Accredited Provider Hospitals/Clinics and Doctors</li>" +
-    "<li>Maxicare Clinics (PCCs): <a href=\"https://www.maxicare.com.ph/services/visit-locations\">(Contact details, Address, and Operating Hours)</a></li>" +
-    "<li>Working File: List of ACU/PEME Providers</li></ul>" +
+    QUICK_LINKS +
     "<p><b>9 Major Hospitals of Maxicare</b></p><ul>" + ["Asian Hospital and Medical Center", "Cardinal Santos Medical Center", "Cebu Doctors University Hospital", "Chong Hua Hospital", "Davao Doctors Hospital", "Makati Medical Center", "St. Luke's Medical Center - Global City", "St. Luke's Medical Center - Quezon City", "The Medical City"].map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" +
     "<p>Should you have any questions or need clarifications, please feel free to reach out to me at 0977-217-6388 (Viber/WhatsApp/Telegram) or email me at <a href=\"mailto:karlaluansing.maxicare@gmail.com\">karlaluansing.maxicare@gmail.com</a>.</p>" +
     "<p>Thank you, and I look forward to partnering with your organization.</p>" + KARLA_SIGNATURE;
   function emailTemplate(k, c, files) {
-    if (k === "mxs") return smeTemplate(c.name);
+    if (k === "mxs") return smeTemplate(c.name, c.opt);
     if (k === "mxc") return corpTemplate(c.name);
     if (k === "mxp") return prepaidTemplate(c.name);
     if (k === "mxv") return mvcTemplate(c.name);
@@ -836,19 +1104,19 @@
         o.idx.forEach(function (pi, j) {
           var r = RATES[o.table][want][pi], a = r[0];
           o.modes.forEach(function (mo, mi) {
-            var expect = mo === 0 ? a : mo === 1 ? r[1] : Math.round(a * 0.28);
+            var expect = mo === 0 ? a : mo === 1 ? r[1] : quarterly(a);
             if (m.fees[mi][j] !== expect) bad.push(m.name + ", " + PLANS[pi].n + ", " + MODE_NAME[mo]);
           });
-          if (Math.abs(Math.round(a * 0.54) - r[1]) > 1) bad.push(PLANS[pi].n + " semi-annual rate for " + BRACKETS[want] + " is not 54% of annual");
+          if (!CFG.rates && Math.abs(Math.round(a * 0.54) - r[1]) > 1) bad.push(PLANS[pi].n + " semi-annual rate for " + BRACKETS[want] + " is not 54% of annual");
         });
       });
-      add(bad.length ? "fail" : "ok", bad.length ? "Fees don't match the 2026 MyMaxicare " + (o.fam ? "Family" : "Individual") + " rates: " + bad.slice(0, 3).join("; ") : "Fees match the 2026 MyMaxicare " + (o.fam ? "Family" : "Individual") + " rate table for every member's age bracket (" + o.calc.map(function (m) { return BRACKETS[m.b]; }).join(", ") + ").");
+      add(bad.length ? "fail" : "ok", bad.length ? "Fees don't match the " + (CFG.rates ? "MyMaxicare " : "2026 MyMaxicare ") + (o.fam ? "Family" : "Individual") + " rates: " + bad.slice(0, 3).join("; ") : "Fees match the " + (CFG.rates ? "MyMaxicare " : "2026 MyMaxicare ") + (o.fam ? "Family" : "Individual") + " rate table for every member's age bracket (" + o.calc.map(function (m) { return BRACKETS[m.b]; }).join(", ") + ").");
       if (o.fam) {
         var tOk = o.total.every(function (row, mi) { return row.every(function (v, j) { return v === o.calc.reduce(function (t, m) { return t + m.fees[mi][j]; }, 0); }); });
         add(tOk ? "ok" : "fail", tOk ? "Family totals add up (" + o.calc.length + " members)." : "Family totals don't add up.");
       }
       add(o.calc.every(function (m) { return m.y >= 0 && m.y <= 60; }) ? "ok" : "fail", "Everyone is within the 15 days to 60 years age limit.");
-      if (o.calc.some(function (m) { return m.y < 18; }) && c.people[0].age.y < 18) add("warn", "The principal is a minor, so the application needs an appointed guardian.");
+      if (c.people[0].age.y < 18) add("ok", "The " + (o.fam ? "principal" : "client") + " is under 18. That's fine: a parent or legal guardian asked for this proposal.");
       add(/subject for approval/i.test(o.proposal) ? "ok" : "fail", "Quarterly fees are marked subject for approval.");
     } else {
       add("warn", "This product doesn't have its own form or rates yet, so the email is a first reply and Karla follows up with rates.");
@@ -870,23 +1138,24 @@
       else got.push(docs + " physicians");
       add(miss.length || far.length ? "fail" : "ok", miss.length ? "Missing from the provider list near " + pl + ": " + miss.join(", ") + "." : far.length ? "Not nearest first: " + far.join(", ") + "." :
         "Nearest providers to " + pl + " listed, client's city first: " + got.join(", ") + ".");
-    } else if (o.co === "Maxicare") add(o.kind !== "generic" ? "fail" : "warn", "No location given, so I can't list the nearest Primary Care Clinics, hospitals, clinics, physicians and dental clinics. Add the client's region and city.");
+    } else if (o.co === "Maxicare") add("ok", "No location given, so the proposal goes out without the nearest providers list. That's fine: region, province and city are optional."); // Paolo, 2026-12-03: "Region, Province and City of Municipality is optional. Proposal generation must push thru without them."
     if (o.kind !== "generic") {
-      var tOk = o.email === mxTemplate(c.name);
+      var tOk = o.email === o.tplBase;
       if (o.edited) {
         add(o.email.indexOf(e(c.name)) > -1 ? "ok" : "warn", o.email.indexOf(e(c.name)) > -1 ? "Email was edited from Karla's Individual and Family template before approval and still greets " + c.name + " by name." : "Email was edited from Karla's template and no longer has " + c.name + "'s name in it.");
         add(/Please consider the environment/.test(o.email) ? "ok" : "warn", /Please consider the environment/.test(o.email) ? "The edited email keeps the line where Karla's signature image goes." : "The edited email dropped \"Please consider the environment…\", so there's no marked spot for Karla's signature image.");
-      } else add(tOk ? "ok" : "fail", tOk ? "Email uses Karla's Individual and Family template word for word, greets " + c.name + " by name, and has her signature and disclaimer." : "Email doesn't match Karla's Individual and Family template.");
+      } else add(tOk ? "ok" : "fail", tOk ? "Email uses " + (o.custom ? "the template saved in Proposal setup" : "Karla's Individual and Family template") + " word for word, greets " + c.name + " by name, and has her signature and disclaimer." : "Email doesn't match Karla's Individual and Family template.");
     } else {
-      var gOk = o.email.indexOf(e(c.name)) > -1 && o.email.indexOf("Karla") > -1 && o.files.every(function (f) { return o.email.indexOf(e(f.label)) > -1; });
+      var gOk = o.custom ? o.email.indexOf(e(c.name)) > -1 : o.email.indexOf(e(c.name)) > -1 && o.email.indexOf("Karla") > -1 && o.files.every(function (f) { return o.email.indexOf(e(f.label)) > -1; });
       add(gOk ? "ok" : "fail", gOk ? "Email has the client's name, Karla's signature" + (o.files.length ? " and the list of attached files." : ".") : "Email is missing the client's name, the signature or the list of files.");
     }
-    add(o.files.length ? "ok" : "warn", o.files.length ? o.files.length + " files to attach for " + o.co + " " + o.type + ": " + o.files.map(function (f) { return f.label; }).join(", ") + "." : "No files are set up for " + o.co + " " + o.type + " yet. Attach any files yourself in Outlook.");
+    var gone = o.files.filter(function (f) { return f.missing; });
+    add(o.files.length && !gone.length ? "ok" : "warn", o.files.length ? o.files.length + " files to attach for " + o.co + " " + o.type + ": " + o.files.map(function (f) { return f.label; }).join(", ") + "." + (gone.length ? " Not found, so attach them yourself or fix them in Proposal setup: " + gone.map(function (f) { return f.label; }).join(", ") + "." : "") : "No files are set up for " + o.co + " " + o.type + " yet. Add them in Proposal setup, or attach them yourself in Outlook.");
     return out;
   }
 
   function smeChecks(o, add, out) {
-    var c = o.c, mvc = o.kind === "mxv", corp = o.kind === "mxc" || mvc, pre = o.kind === "mxp", tOk = o.email === (pre ? prepaidTemplate(c.name) : mvc ? mvcTemplate(c.name) : corp ? corpTemplate(c.name) : smeTemplate(c.name)), tName = pre ? "Karla's Maxicare Prepaid template" : mvc ? "Karla's MPlus vs Corporate template" : corp ? "Karla's Maxicare Corporate template" : "Karla's MaxicarePlus SME template";
+    var c = o.c, mvc = o.kind === "mxv", corp = o.kind === "mxc" || mvc, pre = o.kind === "mxp", tOk = o.email === o.tplBase, tName = o.custom ? "the template saved in Proposal setup" : pre ? "Karla's Maxicare Prepaid template" : mvc ? "Karla's MPlus vs Corporate template" : corp ? "Karla's Maxicare Corporate template" : "Karla's MaxicarePlus SME template";
     if (pre) add("ok", "Maxicare Prepaid Health Cards (LifesavER and PRIMA) for " + c.name + ".");
     else if (corp) add(c.org ? "ok" : "fail", c.org ? "Company: " + c.org + "." : "No company name.");
     else add(c.opt ? "ok" : "fail", c.opt ? "Plan option: " + c.opt.n + (c.org ? ", for " + c.org : "") + "." : "No plan option picked.");
@@ -949,7 +1218,8 @@
     }
     if (dr && dr.via === "gmail") h += '<div class="z1-box" role="status"><b>The email is in your Gmail Drafts, addressed to ' + e(o.to) + '.</b><span class="small">' + (dr.attached ? dr.attached + " of " + o.files.length + " files are already attached" + (dr.attached < o.files.length ? "; attach the rest from the saved files" : "") : "Attach the " + (o.files.length ? o.files.length + " saved files" : "files")) + (dr.sig ? ", and Karla\'s signature image is in place" : "") + '. Check it, then press Send in Gmail.</span>' + (dr.link ? '<a class="btn sm pri" style="justify-self:start" href="' + e(dr.link) + '" target="_blank" rel="noopener">Open the draft in Gmail</a>' : '') + '</div>';
     else if (dr && dr.box && dr.box !== KARLA_BOX) h += '<div class="z1-box" role="alert"><b>Heads up: this draft is in ' + e(dr.box) + '\'s Outlook, not Karla\'s.</b><span class="small">Proposals go out from ' + KARLA_BOX + '. Before sending, set From to ' + KARLA_BOX + ' in Outlook (you need Send As on her mailbox), or reconnect Microsoft 365 in claude.ai as Karla so drafts land in her Outlook.</span></div>';
-    if (dr && dr.flow) h += '<div class="z1-box" role="status"><b>Power Automate is saving the email in Karla\'s Outlook Drafts (' + KARLA_BOX + '), addressed to ' + e(o.to) + ', with all ' + dr.flowN + ' file' + (dr.flowN === 1 ? "" : "s") + ' attached.</b><span class="small">It shows up in Drafts within a minute or two. Open it' + (o.kind !== "generic" ? ", insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature)" : "") + ', check the attachments, then press Send in Outlook. If it isn\'t there after 5 minutes, check the flow\'s run history in Power Automate.</span><a class="btn sm pri" style="justify-self:start" href="https://outlook.office.com/mail/drafts" target="_blank" rel="noopener">Open Outlook Drafts</a></div>';
+    if (dr && dr.hosted) h += '<div class="z1-box" role="status"><b>The email is in Karla\'s Outlook Drafts (' + KARLA_BOX + '), addressed to ' + e(o.to) + ', with ' + dr.hostedN + ' of ' + o.files.length + ' file' + (o.files.length === 1 ? "" : "s") + ' attached' + (dr.hostedSig ? ' and Karla\'s signature image in place' : '') + '.</b><span class="small">' + (dr.hostedMiss.length ? 'Attach these yourself in Outlook (Save all files has them): ' + dr.hostedMiss.map(e).join(", ") + '. ' : '') + (o.kind !== "generic" && !dr.hostedSig ? 'Insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature). ' : '') + 'Open it, check it, then press Send in Outlook.</span><a class="btn sm pri" style="justify-self:start" href="' + e(/^https:\/\//.test(dr.link) ? dr.link : "https://outlook.office.com/mail/drafts") + '" target="_blank" rel="noopener">Open the draft in Outlook</a></div>';
+    else if (dr && dr.flow) h += '<div class="z1-box" role="status"><b>Power Automate is saving the email in Karla\'s Outlook Drafts (' + KARLA_BOX + '), addressed to ' + e(o.to) + ', with all ' + dr.flowN + ' file' + (dr.flowN === 1 ? "" : "s") + ' attached.</b><span class="small">It shows up in Drafts within a minute or two. Open it' + (o.kind !== "generic" ? ", insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature)" : "") + ', check the attachments, then press Send in Outlook. If it isn\'t there after 5 minutes, check the flow\'s run history in Power Automate.</span><a class="btn sm pri" style="justify-self:start" href="https://outlook.office.com/mail/drafts" target="_blank" rel="noopener">Open Outlook Drafts</a></div>';
     else if (dr && dr.via !== "gmail") h += (dr.obErr ? '<div class="z1-box" role="alert">' + e(dr.obErr) + ' Attach the files from Save all files.</div>' : '') + '<div class="z1-box" role="status"><b>The email is in ' + (dr.box === KARLA_BOX ? "Karla\'s Outlook Drafts (" + KARLA_BOX + ")" : "the Outlook Drafts") + ', addressed to ' + e(o.to) + '.</b><span class="small">Open it' + (o.kind !== "generic" ? ", insert Karla\'s signature image just above the line &quot;Please consider the environment&quot; (Insert > Signature)" : "") + (function () { var n = o.files.filter(function (f) { return !linkOf(f); }).length, l = o.files.length - n; return (n ? ', attach the ' + n + ' saved file' + (n === 1 ? "" : "s") + ' (Save all files gives them as one zip)' : "") + (l ? ', the ' + l + ' linked file' + (l === 1 ? " is" : "s are") + ' already in the email as links' : ""); })() + ', then press Send in Outlook.</span>' + (dr.link ? '<a class="btn sm pri" style="justify-self:start" href="' + e(dr.link) + '" target="_blank" rel="noopener">Open the draft in Outlook</a>' : '') + '</div>';
     if (G.mailErr) h += '<div class="z1-box" role="alert">' + G.mailErr + '</div>';
     h += '<div class="actions">' +
@@ -1024,6 +1294,8 @@
     var cl = window.claude;
     Promise.all([cl && cl.use ? cl.use("mcp") : Promise.resolve(null), via === "gmail" ? gmailParts(o) : null]).then(function (x) {
       var mcp = x[0]; parts = x[1];
+      // app.ask-karla.com has no connectors; its z1-outlook server function makes the draft with every file attached.
+      if (!mcp && via !== "gmail" && window.Z1Host && window.Z1Host.outlook) { box = KARLA_BOX; return hostedDraft(o, cc); }
       if (!mcp) throw { code: "unavailable_here" };
       if (via === "gmail") {
         var gi = { to: [o.to], subject: o.subject, htmlBody: parts.html };
@@ -1053,14 +1325,43 @@
     }).then(function (res) {
       var p = (res && res.payload) || {}, link = p.viewUrl || p.webLink || p.weblink || p.web_link || "";
       if (via === "gmail" && !link && p.id) link = "https://mail.google.com/mail/#drafts";
-      G.sending = false; G.draft = { via: via, link: /^https:\/\//.test(link) ? link : "", attached: parts ? parts.n : 0, sig: parts ? parts.sig : false, box: box, flow: !!p.flow, flowN: p.flowN || 0, obErr: OB.err || "" }; OB.err = "";
-      log("draft"); ap.state = "sent"; ap.when = "Draft in " + app + " " + nowLabel() + " today"; try { save(); } catch (err) { /* optional */ }
+      G.sending = false; G.draft = { via: via, link: /^https:\/\//.test(link) ? link : "", attached: parts ? parts.n : 0, sig: parts ? parts.sig : false, box: box, flow: !!p.flow, flowN: p.flowN || 0, obErr: OB.err || "", hosted: !!p.hosted, hostedN: p.attached || 0, hostedSig: !!p.sig, hostedMiss: p.missed || [] }; OB.err = "";
+      log("draft"); ap.state = "sent"; if (window.Z1PropLog) window.Z1PropLog.stage(ap.id, "Sent"); ap.when = "Draft in " + app + " " + nowLabel() + " today"; try { save(); } catch (err) { /* optional */ }
       G.ghlInfo = ghlInfo(o); clearPersonal(); say("Draft ready in " + app); render(); ghlLog();
     }, function (err) {
       G.sending = false;
       G.mailErr = err && err.code === "unavailable_here" ? app + " can't be reached from this view. Open Zero1Office on claude.ai with " + (via === "gmail" ? "Gmail" : "Microsoft 365") + " connected, or copy the email." : mailError(err, via);
       render();
     });
+  }
+
+  /* ---------- Outlook draft on app.ask-karla.com (Paolo, 2026-12-01) ----------
+     The z1-outlook server function saves the draft in karla@ask-karla.com, then each file goes up one at a time: Karla's
+     signature image inline above "Please consider the environment", then the product's files in order, with the client's
+     proposal PDF among them. A file that doesn't go up is named, so Karla attaches just that one. Nothing is sent. */
+  function hostedDraft(o, cc) {
+    var OL = window.Z1Host.outlook, sigAt = o.kind === "generic" ? -1 : o.html.indexOf("<p>Please consider the environment");
+    var html = sigAt >= 0 ? o.html.slice(0, sigAt) + '<p><img src="cid:z1sig" alt="Karla Luansing, Maxicare" style="max-width:600px;height:auto"></p>' + o.html.slice(sigAt) : o.html;
+    var res = { hosted: true, attached: 0, sig: false, missed: [] }, id = "";
+    say("Saving the draft in Outlook…");
+    return OL.create({ to: o.to, cc: cc, subject: o.subject, html: html }).then(function (d) {
+      id = d.id; res.webLink = d.webLink || "";
+      var chain = Promise.resolve();
+      if (sigAt >= 0) chain = chain.then(function () {
+        return fetch(SIG_IMG).then(function (r) { if (!r.ok) throw 0; return r.blob(); })
+          .then(function (bl) { return OL.attach(id, { name: "Karla Luansing - MAXICARE Email Signature.jpg", type: bl.type || "image/jpeg", blob: bl, inline: true, cid: "z1sig" }); })
+          .then(function () { res.sig = true; }, function () { /* the signature can be inserted in Outlook */ });
+      });
+      o.files.forEach(function (f, i) {
+        chain = chain.then(function () {
+          if (f.missing) { res.missed.push(f.label || f.name); return; }
+          say("Attaching " + (i + 1) + " of " + o.files.length + ": " + f.name);
+          return fileBlob(f).then(function (bl) { return OL.attach(id, { name: f.name, type: bl.type, blob: bl }); })
+            .then(function () { res.attached++; }, function () { res.missed.push(f.label || f.name); });
+        });
+      });
+      return chain;
+    }).then(function () { return { payload: res }; });
   }
 
   /* ---------- GoHighLevel (Paolo, 2026-11-25: proposals go into a "Proposals" pipeline) ----------
@@ -1458,6 +1759,7 @@
         cta: o.files.length ? "Attachments: " + o.files.map(function (f) { return f.name; }).join(", ") : "No attachments" },
       checks: G.review.checks.map(function (x) { return [x.s === "ok" ? "ok" : "watch", x.t]; }) };
     list.unshift(a); o.apId = a.id;
+    if (window.Z1PropLog) window.Z1PropLog.add(o, a); // Numbers > Proposals (proplog.js)
     var ea = byId(a.who); if (ea) addFeed(ea, "Sent for your OK: " + a.doc.head);
     say("Proposal checked by " + G.review.agent.n + ". It's waiting for your OK in Approvals.");
   }
@@ -1499,6 +1801,75 @@
       var a = item(f.dataset.id), t = document.getElementById("askText"); if (a && t) a.note = t.value.trim().slice(0, 300);
     }, true);
   })();
+
+  /* ---------- for Proposal setup (pgsetup.js) ---------- */
+  function builtinTpl(co, type, optId) { // the built-in template with {{placeholders}} where the client's details go
+    var k = kindOf(co, type), N = "\u0001N\u0001", O = "\u0001O\u0001", A = "\u0001A\u0001", grp = isGroup(type);
+    var opt = optsFor(co, type).filter(function (o) { return o.id === optId; })[0] || (k === "mxs" ? SME_OPTS.filter(function (o) { return o.id === "mplus"; })[0] : null);
+    var c = { name: N, org: O, on: todayIso(), opt: opt, grp: grp }, sv = [G.co, G.type], body;
+    G.co = co; G.type = type;
+    try { body = emailTemplate(k, c, k === "generic" ? [{ label: A }] : []); } finally { G.co = sv[0]; G.type = sv[1]; }
+    body = body.split(e(N)).join("{{Client name}}").split(e(O)).join("{{Company}}").split(KARLA_SIGNATURE).join("{{Signature}}")
+      .split("<p>I've attached:</p><ul><li>" + e(A) + "</li></ul>").join("{{Attachments}}").split(e(longDate(todayIso()))).join("{{Today}}");
+    body = cleanTpl(body); // the editor's own form of the same HTML (&quot; becomes ", etc.)
+    var subj = { mxi: "Maxicare Individual Plan Proposal", mxf: "Maxicare Family Plan Proposal", mxs: "Maxicare SME Plan Proposal for {{Company}}", mxc: "Maxicare Corporate Plan Proposal for {{Company}}",
+      mxp: "Maxicare Prepaid Health Cards Proposal", mxv: "Maxicare HMO Plan Proposal for {{Company}}" }[k] || "{{Insurer}} {{Plan type}} proposal for " + (grp ? "{{Company}}" : "{{Client name}}");
+    return { subject: subj, body: body };
+  }
+  function builtinFileItems(co, type, optId) {
+    var k = kindOf(co, type), opt = optsFor(co, type).filter(function (o) { return o.id === optId; })[0] || (k === "mxs" ? SME_OPTS.filter(function (o) { return o.id === "mplus"; })[0] : null);
+    return builtinFiles(k, co, type, { name: "Client", on: todayIso(), people: [{ age: { y: 30 } }], opt: opt }).map(function (f) {
+      if (f.gen) return { t: "gen" };
+      if (f.repo) return { t: "repo", id: f.repo.id, label: f.label };
+      return { t: "path", path: f.path || "", label: f.label, b64: !!f.b64, mime: f.mime };
+    });
+  }
+  function staticFiles() { // the files shipped with the app, for the Add a file list
+    var L = MX_FILES.map(function (f) { return { t: "path", path: f[0], label: f[1].replace(/\.[a-z0-9]{1,6}$/i, "") }; });
+    Object.keys(SME_PATHS).forEach(function (n) { L.push({ t: "path", path: SME_PATHS[n], label: n }); });
+    L.push({ t: "path", path: "files/corp/corporate-set-up-template.xlsx.b64.txt", b64: true, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", label: "Maxicare_Corporate Set Up_Template" });
+    return L.filter(function (x, i) { return x.path && L.findIndex(function (y) { return y.path === x.path; }) === i; });
+  }
+  var CORE = { // the questions each built-in form always asks (they feed the rates, files and checks)
+    mxi: ["Client's name", "Age", "Client's email", "Location (optional)"], mxf: ["Principal's name", "Principal's age", "Client's email", "Family members (name and age)", "Location (optional)"],
+    mxs: ["Client name", "Company name (optional)", "Client's email"], mxp: ["Client name", "Client's email"], mxc: ["Client name", "Company name", "Client's email"], mxv: ["Client name", "Company name", "Client's email"]
+  };
+  window.Z1PG = {
+    cfg: function () { return CFG; },
+    // Reads the latest saved setup first, so two people (or two quick saves) don't undo each other's changes.
+    update: function (mutate) {
+      if (!CFG_DB) return Promise.reject(new Error("Saving isn't available here"));
+      var ref = CFG_DB.doc("meta/pgcfg"), next;
+      return ref.get().then(function (d) {
+        var x = d && d.exists ? (typeof d.data === "function" ? d.data() : d.data) : null;
+        next = x ? JSON.parse(JSON.stringify(x)) : {}; if (!next.prod) next.prod = {}; if (!Array.isArray(next.extra)) next.extra = []; if (!Array.isArray(next.hidden)) next.hidden = [];
+        mutate(next);
+        return ref.set(JSON.parse(JSON.stringify(next)));
+      }).then(function () { CFG = JSON.parse(JSON.stringify(next)); applyRates(); return next; });
+    },
+    rateHtml: rateHtml,
+    // Accredited providers, for Proposal setup and Kara's knowledge base
+    providers: function () { loadProviders(); return loadDoctors().then(function () { if (!PD || !DD) throw new Error("The provider lists didn't load."); return { PD: PD, DD: DD, base: { PD: BPD, DD: BDD } }; }); },
+    provCache: function (id, obj) { PCACHE[id] = obj; },
+    provCfg: function () { return { src: PROV.src, ed: PROV.ed, ready: PROV.ready }; },
+    provUpdate: function (mutate) {
+      if (!PROV.db) return Promise.reject(new Error("Saving isn't available here"));
+      var ref = PROV.db.doc("meta/pgprov"), next;
+      return ref.get().then(function (d) {
+        var x = d && d.exists ? (typeof d.data === "function" ? d.data() : d.data) : null; next = x ? JSON.parse(JSON.stringify(x)) : {};
+        ["fadd", "fdel", "dadd", "ddel"].forEach(function (k) { if (!Array.isArray(next[k])) next[k] = []; }); if (!next.fset || typeof next.fset !== "object") next.fset = {};
+        mutate(next); return ref.set(JSON.parse(JSON.stringify(next)));
+      }).then(function () { var sc = JSON.stringify(next.src || null) !== JSON.stringify(PROV.src || null); PROV.src = next.src || null; PROV.ed = { fadd: next.fadd, fdel: next.fdel, fset: next.fset, dadd: next.dadd, ddel: next.ddel }; provReset(sc); return next; });
+    },
+    regions: REGION_ORDER, regionName: REGION_NAME, kinds: KIND, fkey: fkey,
+    rates: function () { return { individual: RATES.individual, family: RATES.family, plans: PLANS.map(function (p) { return { n: p.n, mbl: p.mbl, room: p.room }; }), qpct: Math.round(qpct() * 1000) / 10, brackets: BRACKETS }; },
+    rates0: function () { return { individual: RATES0.individual, family: RATES0.family, plans: PLANS0.map(function (p) { return { n: p.n, mbl: p.mbl, room: p.room }; }), qpct: 28 }; },
+    goodTable: goodTable,
+    builtin: COMPANIES, all: allCompanies, companies: companies, kind: kindOf, opts: optsFor, builtinOpts: SME_OPTS, isGroup: isGroup,
+    builtinTpl: builtinTpl, builtinFiles: builtinFileItems, staticFiles: staticFiles, sig: KARLA_SIGNATURE, clean: cleanTpl, render: renderTpl, ctx: tplCtx,
+    core: function (co, type) { var k = kindOf(co, type); return CORE[k] || (pcfg(co, type).own ? ["Client name", "Client's email"] : isGroup(type) ? ["Company name", "Contact person", "Position", "Contact's email", "Mobile", "Industry", "Employees or members", "Dependents", "Average age", "Budget per head", "Current HMO", "Renewal date", "Preferred room", "Benefit limit", "Payment mode", "Location"] : ["Client's full name", "Client's email", "Mobile", "People to cover", "Ages", "Budget", "Preferred room", "Current HMO", "Payment mode", "Location"]); },
+    pdfName: pdfName
+  };
 
   /* ---------- hook into the page: Today > Proposal generator (moved from Numbers, Paolo 2026-11-25) ---------- */
   (function () {
