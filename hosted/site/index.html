@@ -16537,7 +16537,7 @@ body.z1-locked .wrap{visibility:hidden}
   }
 
   var baseRender = render;
-  render = function () { var r = baseRender.apply(this, arguments); try { note(); paint(); } catch (err) { /* never block the page */ } return r; };
+  render = function () { var r = baseRender.apply(this, arguments); try { note(); paint(); fitSoon(); } catch (err) { /* never block the page */ } return r; };
   window.Z1Back = { back: back, trail: function () { return stack.slice(); }, target: target };
 
   /* ---------- tablet and phone layout ---------- */
@@ -16553,10 +16553,13 @@ body.z1-locked .wrap{visibility:hidden}
     ".tblwrap{-webkit-overflow-scrolling:touch}" +
     /* the menu button only does something when the menu is folded away (phones) */
     "@media (min-width:761px){#app .top .burger{display:none!important}}" +
+    /* tablets, iPads in landscape included: Kara's greeting card is narrower */
+    "@media (max-width:1366px),(hover:none){.z1k-card{width:min(300px,calc(100% - 32px))!important;font-size:12.5px}}" +
     /* tablets */
     "@media (max-width:1100px){" +
       ".modal{max-width:calc(100vw - 24px)}" +
       ".z1k{width:min(640px,calc(100vw - 24px))}" +
+
     "}" +
     /* phones */
     "@media (max-width:760px){" +
@@ -16604,6 +16607,66 @@ body.z1-locked .wrap{visibility:hidden}
       "#app .top #z1mode{transform-origin:left center}" +
     "}";
   (document.body || document.head).appendChild(css);
+
+  /* ---------- dashboard numbers fit their cards (Paolo, 2026-12-04, iPad photo of Billing & SOA) ----------
+     Big peso amounts stay on one line and shrink until they fit their card; labels and notes under them wrap. */
+  var FIT = ".tile .v,.score b,.z1-stage .v,.expc .v,.z1f-num";
+  var fcss = document.createElement("style");
+  fcss.id = "z1fit";
+  fcss.textContent =
+    ".tile,.z1-fstep,.z1-stage,.expc{min-width:0}" +
+    ".tile>*,.z1-stage>*,.expc>*{min-width:0;max-width:100%}" +
+    ".tile .v,.z1-stage .v,.expc .v,.z1f-num{white-space:nowrap;overflow:hidden;text-overflow:clip;display:block}" +
+    ".tile .k,.tile .h,.z1-stage .k,.z1-stage .h{white-space:normal;overflow-wrap:anywhere}" +
+    /* money flow: 4 across only when each card has room, else 2, else 1 */
+    ".z1-flow{grid-template-columns:repeat(4,minmax(0,1fr))!important}" +
+    "@media (max-width:1279px){.z1-flow{grid-template-columns:repeat(2,minmax(0,1fr))!important}}" +
+    ".tiles{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))!important}" +
+    "@media (max-width:420px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))!important}}" +
+    "@media (max-width:480px){.z1-flow{grid-template-columns:minmax(0,1fr)!important}}";
+  (document.body || document.head).appendChild(fcss);
+  function fitAll() {
+    var c = document.getElementById("content"); if (!c) return;
+    Array.prototype.forEach.call(c.querySelectorAll(FIT), function (el) {
+      if (!el.clientWidth) return;
+      el.style.fontSize = "";
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      var base = parseFloat(getComputedStyle(el).fontSize) || 22, size = base, min = Math.max(11, base * 0.5);
+      size = Math.max(min, Math.floor(base * el.clientWidth / el.scrollWidth * 10) / 10);
+      el.style.fontSize = size + "px";
+      while (el.scrollWidth > el.clientWidth + 1 && size > min) { size = Math.max(min, size - 0.5); el.style.fontSize = size + "px"; }
+      el.title = el.textContent;
+    });
+  }
+  var fitT = null;
+  function fitSoon() { if (fitT) return; fitT = setTimeout(function () { fitT = null; try { fitAll(); } catch (err) { /* never block */ } }, 30); }
+  window.Z1Fit = fitAll;
+  (function () {
+    var c = document.getElementById("content");
+    if (c && window.MutationObserver) new MutationObserver(fitSoon).observe(c, { childList: true, subtree: true, characterData: true });
+    window.addEventListener("resize", fitSoon);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitSoon);
+  })();
+
+  /* Kara's greeting card: on tablets (iPads in landscape too) and phones it sits over the page header, so it tucks itself away after
+     12 seconds unless you are touching or reading it. Kara (top right) still opens everything it said. */
+  (function () {
+    var timer = null, TOUCHY = matchMedia("(max-width:1366px), (hover:none)");
+    function arm(card) {
+      clearTimeout(timer);
+      if (card.hidden || !TOUCHY.matches) return;
+      timer = setTimeout(function () {
+        if (card.hidden || card.matches(":hover") || card.contains(document.activeElement)) { arm(card); return; }
+        var x = card.querySelector('[data-z1k="cardx"]'); if (x) x.click(); else card.hidden = true;
+      }, 12000);
+    }
+    function watch() {
+      var card = document.querySelector(".z1k-card"); if (!card) { setTimeout(watch, 1000); return; }
+      new MutationObserver(function () { arm(card); }).observe(card, { attributes: true, attributeFilter: ["hidden"], childList: true });
+      arm(card);
+    }
+    watch();
+  })();
 
   // first paint
   try { note(); paint(); } catch (err) { /* the app paints later */ }
