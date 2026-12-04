@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
   const b = await chromium.launch(); let fails = 0;
   const ok = (c, s) => { if (!c) fails++; console.log(c ? 'PASS' : 'FAIL', s); };
   const FIT = '.tile .v,.score b,.z1-stage .v,.expc .v,.z1f-num';
-  for (const [W, H] of [[1180, 820], [1024, 768], [820, 1180], [390, 844]]) {
+  for (const [W, H] of [[1920, 1080], [1440, 900], [1366, 768], [1180, 820], [1024, 768], [820, 1180], [390, 844]]) {
     const p = await (await b.newContext({ viewport: { width: W, height: H } })).newPage();
     const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept());
     await p.goto('http://localhost:8765/index.html'); await p.evaluate(() => localStorage.clear()); await p.reload();
@@ -14,7 +14,7 @@ const { chromium } = require('playwright');
     await p.waitForTimeout(2000);
     // Kara's greeting tucks itself away on tablets and phones
     const shown = await p.evaluate(() => { const c = document.querySelector('.z1k-card'); return !!c && !c.hidden; });
-    if (shown) { await p.waitForTimeout(12800); ok(await p.evaluate(() => document.querySelector('.z1k-card').hidden), W + 'px: Kara\'s greeting card hides itself after 12 seconds'); }
+    if (shown && W <= 1366) { await p.waitForTimeout(12800); ok(await p.evaluate(() => document.querySelector('.z1k-card').hidden), W + 'px: Kara\'s greeting card hides itself after 12 seconds'); }
     // the money flow from the photo, with Karla's real-size amounts
     await p.evaluate(() => { S.view = 'billing'; render(); }); await p.waitForTimeout(2500);
     await p.evaluate(() => {
