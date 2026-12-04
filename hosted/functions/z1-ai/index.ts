@@ -18,6 +18,10 @@
 // files given in a chat. Only the question and knowledge-base / insurer info go out. Set the secret GEMINI_PAID=1 only
 // if the Gemini key is on a paid (billed) project, which turns the blanking off. If the free daily limit of one Gemini
 // model is used up, the next free model is tried.
+// Connect / disconnect and backups (Paolo, 2026-12-04: "Give me options on managing the AI Brain. Connect or
+// disconnect."): meta/ai also holds {order: [providers, main first], off: {provider: true}, backup: bool}. An AI is
+// used only if it has a key and isn't switched off. With backup on (the default) the next AI in the order answers
+// when one fails (no credit, wrong key, limit reached, down); an AI that failed that way is skipped for 10 minutes.
 // Deploy: Supabase > Edge Functions > Deploy a new function > name "z1-ai" > paste this file. Then Edge Functions >
 // Secrets: add the key(s). Turn off "Verify JWT with legacy secret" as for z1-admin.
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
@@ -164,6 +168,36 @@ export function scrub(text: string, names: string[]): string {
   return t;
 }
 
+type Cfg = { provider?: string; models?: Record<string, string>; order?: unknown; off?: Record<string, boolean>; backup?: boolean };
+const ALL: Provider[] = ["gemini", "anthropic", "openai"];
+// An AI that just failed for lack of credit, a bad key or a used-up limit is skipped for a while, so answers stay fast.
+const resting = new Map<Provider, { until: number; why: string }>();
+const REST_MS = 10 * 60 * 1000;
+const isResting = (p: Provider, now: number) => (resting.get(p)?.until ?? 0) > now;
+
+// The office's order: Settings > AI brain's list (main first), else the old single pick first; then the rest.
+export function orderOf(cfg: Cfg): Provider[] {
+  const list: Provider[] = [];
+  const add = (p: unknown) => { if (isProvider(p) && !list.includes(p)) list.push(p); };
+  if (Array.isArray(cfg.order)) cfg.order.forEach(add);
+  add(cfg.provider);
+  ALL.forEach(add);
+  return list;
+}
+export function chainOf(cfg: Cfg, hasKey: (p: Provider) => boolean): Provider[] {
+  const on = orderOf(cfg).filter((p) => hasKey(p) && !cfg.off?.[p]);
+  return cfg.backup === false ? on.slice(0, 1) : on;
+}
+function friendly(p: Provider, err: { status?: number; message?: string }): string {
+  const m = String(err.message ?? "");
+  if (p === "gemini" && err.status === 429) return "free daily limit used up";
+  // OpenAI answers "out of credit" with a 429 too, so the wording decides
+  if (/quota|billing|credit|insufficient|payment/i.test(m)) return "no API credit";
+  if (err.status === 401 || err.status === 403 || /api key|invalid.*key|unauthori/i.test(m)) return "the key was refused";
+  if (err.status === 429) return "too many requests right now";
+  return (m || "no answer").slice(0, 120);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
@@ -176,44 +210,76 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "Bad request" }, 400); }
 
   const { data: row } = await asCaller.from("app_docs").select("data").eq("path", "meta/ai").maybeSingle();
-  const cfg = (row?.data ?? {}) as { provider?: string; models?: Record<string, string> };
-  let provider: Provider | null = isProvider(cfg.provider) && has(cfg.provider) ? cfg.provider : null;
-  if (!provider) provider = (["anthropic", "openai", "gemini"] as Provider[]).find(has) ?? null;
+  const cfg = (row?.data ?? {}) as Cfg;
+  const chain = chainOf(cfg, has);
   // A model picked in Settings > AI brain is used for everything; otherwise the default, or the quick one for short jobs.
   const pick = (p: Provider, tier: string) => (cfg.models?.[p] ?? "").trim() || DEFAULTS[p][tier === "quick" ? "quick" : "default"];
+  const privacyFor = (p: Provider | null) => p === "gemini" && !Deno.env.get("GEMINI_PAID") ? "client details are blanked before sending (Gemini free tier)" : null;
 
   if (body.op === "status") {
-    const privacy = provider === "gemini" && !Deno.env.get("GEMINI_PAID") ? "client details are blanked before sending (Gemini free tier)" : null;
-    return json({ providers: { anthropic: has("anthropic"), openai: has("openai"), gemini: has("gemini") }, provider, model: provider ? pick(provider, "default") : null, privacy });
+    const provider = chain[0] ?? null, now = Date.now();
+    const rest: Record<string, string> = {};
+    resting.forEach((v, p) => { if (v.until > now) rest[p] = v.why; });
+    return json({
+      providers: { anthropic: has("anthropic"), openai: has("openai"), gemini: has("gemini") },
+      off: Object.fromEntries(ALL.map((p) => [p, !!cfg.off?.[p]])), order: orderOf(cfg), backup: cfg.backup !== false,
+      chain, resting: rest, provider, model: provider ? pick(provider, "default") : null,
+      privacy: chain.some((p) => p === "gemini") ? privacyFor("gemini") : null,
+    });
   }
   if (body.op !== "ask") return json({ error: "That isn't allowed." }, 400);
 
-  // A Super Admin may test another provider or model before switching to it.
+  let msgs = messages(body.input);
+  if (typeof msgs === "string") return json({ error: msgs }, 400);
+  const raw = msgs;
+  let scrubbed: Msg[] | null = null;
+  const forGemini = async () => {
+    if (Deno.env.get("GEMINI_PAID")) return raw;
+    if (!scrubbed) { const names = await savedNames(asCaller).catch(() => [] as string[]); scrubbed = raw.map((m) => ({ role: m.role, content: scrub(m.content, names) })); }
+    return scrubbed;
+  };
+  const once = async (p: Provider, model: string) => {
+    if (p === "gemini") { const g = await askGemini(model, await forGemini()); return { text: g.text, model: g.model }; }
+    return { text: await ask(p, model, raw), model };
+  };
+  const fail = (err: { status?: number; message?: string }, extra: Record<string, unknown> = {}) => {
+    const code = err.status === 429 ? "rate_limited" : err.status === 401 || err.status === 403 ? "bad_key" : "upstream_error";
+    return json({ error: err.message ?? "The AI didn't answer.", code, ...extra }, err.status === 429 ? 429 : 502);
+  };
+
+  // A Super Admin may test one AI (even a switched-off one) or another model before switching to it. No backups here.
   if (body.provider !== undefined || body.model !== undefined) {
     const { data: admin } = await asCaller.rpc("z1_admin");
     if (admin !== true) return json({ error: "Only a Super Admin can test another AI." }, 403);
     if (!isProvider(body.provider) || !has(body.provider)) return json({ error: "That AI has no key yet. Add it in Supabase > Edge Functions > Secrets." }, 400);
-    provider = body.provider;
+    const p = body.provider;
+    const model = typeof body.model === "string" && body.model.trim() ? body.model.trim().slice(0, 80) : pick(p, String(body.tier ?? "default"));
+    try { const r = await once(p, model); resting.delete(p); return json({ text: r.text, provider: p, model: r.model }); }
+    catch (e) { return fail(e as { status?: number; message?: string }); }
   }
-  if (!provider) return json({ error: "No AI is connected yet. Add an API key in Supabase, then pick it in Settings > AI brain.", code: "unavailable" }, 503);
 
-  let msgs = messages(body.input);
-  if (typeof msgs === "string") return json({ error: msgs }, 400);
-  const model = typeof body.model === "string" && body.model.trim() ? body.model.trim().slice(0, 80) : pick(provider, String(body.tier ?? "default"));
-  try {
-    if (provider === "gemini") {
-      if (!Deno.env.get("GEMINI_PAID")) {
-        const names = await savedNames(asCaller).catch(() => [] as string[]);
-        msgs = msgs.map((m) => ({ role: m.role, content: scrub(m.content, names) }));
-      }
-      const g = await askGemini(model, msgs);
-      return json({ text: g.text, provider, model: g.model });
-    }
-    const text = await ask(provider, model, msgs);
-    return json({ text, provider, model });
-  } catch (e) {
-    const err = e as { status?: number; message?: string };
-    const code = err.status === 429 ? "rate_limited" : err.status === 401 || err.status === 403 ? "bad_key" : "upstream_error";
-    return json({ error: err.message ?? "The AI didn't answer.", code }, err.status === 429 ? 429 : 502);
+  if (!chain.length) {
+    const anyKey = ALL.some(has);
+    return json({ error: anyKey ? "Every AI is switched off. Switch one on in Settings > AI brain." : "No AI is connected yet. Add an API key in Supabase, then switch it on in Settings > AI brain.", code: "unavailable" }, 503);
   }
+  // Main AI first, then the backups. AIs resting after a recent failure go last, so they still get a chance.
+  const now = Date.now();
+  const tryOrder = [...chain.filter((p) => !isResting(p, now)), ...chain.filter((p) => isResting(p, now))];
+  const tried: { provider: Provider; why: string }[] = [];
+  let last: { status?: number; message?: string } = {};
+  for (const p of tryOrder) {
+    try {
+      const r = await once(p, pick(p, String(body.tier ?? "default")));
+      resting.delete(p);
+      return json({ text: r.text, provider: p, model: r.model, tried });
+    } catch (e) {
+      last = e as { status?: number; message?: string };
+      const why = friendly(p, last);
+      tried.push({ provider: p, why });
+      if (last.status === 400 && !/credit|quota|billing|model|not found|not supported/i.test(String(last.message))) break; // our request was bad; another AI won't help
+      resting.set(p, { until: Date.now() + REST_MS, why });
+    }
+  }
+  const names: Record<Provider, string> = { anthropic: "Claude", openai: "ChatGPT", gemini: "Gemini" };
+  return fail({ status: last.status, message: tried.map((t) => names[t.provider] + ": " + t.why).join("; ") || last.message }, { tried });
 });

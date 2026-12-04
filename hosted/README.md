@@ -39,6 +39,9 @@ Keep every password and key in Bitwarden. Never paste the `service_role` key int
    free-tier input, z1-ai blanks client details before anything goes to Gemini (emails, phones, ID/card numbers,
    saved client and account names, chat file contents). Add the secret `GEMINI_PAID` = `1` only if the key's project
    has billing on; that turns the blanking off.
+   **Connect / disconnect and backups:** Settings > AI brain switches each AI on or off and orders them (top = main AI).
+   With "Use backups" on, the next connected AI answers when one fails. Tests: `node --experimental-strip-types
+   hosted/tests/z1_ai_test.mjs` (function, no network) and `node hosted/tests/aibrain_e2e.cjs` (page, fake Supabase).
 6. **First password (only if not using Microsoft).** Authentication > Users > Add user >
    `paolo@ask-karla.com` with a password, "Auto confirm" on. After that, add everyone else from
    Settings > Users in the app.
